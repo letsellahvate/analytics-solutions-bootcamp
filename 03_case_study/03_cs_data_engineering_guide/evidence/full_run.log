@@ -1,0 +1,139 @@
+2027-01-01 20:27:00  START batch 1, dated 2016-05-31
+2027-01-01 20:27:00  RUN  src/00_download_csv.py
+2027-01-01 20:27:02       Successfully downloaded Kaggle data files to data.
+2027-01-01 20:27:02  RUN  src/01_ingest_csv.py --folder data --extract-date 2016-05-31
+2027-01-01 20:27:03       All 29 CSV files found in data.
+2027-01-01 20:27:03       Creating tables for Wide World Importers OLTP...
+2027-01-01 20:27:03       Done. 29 tables loaded into asb_oltp.duckdb from data, dated 2016-05-31.
+2027-01-01 20:27:03  RUN  src/03_check_quality.py oltp
+2027-01-01 20:27:03       PASS  orders: blank or duplicate key: 0
+2027-01-01 20:27:03       PASS  order lines: blank or duplicate key: 0
+2027-01-01 20:27:03       PASS  invoices: blank or duplicate key: 0
+2027-01-01 20:27:03       PASS  invoice lines: blank or duplicate key: 0
+2027-01-01 20:27:03       PASS  customers: blank or duplicate key: 0
+2027-01-01 20:27:03       PASS  products: blank or duplicate key: 0
+2027-01-01 20:27:03       PASS  people: blank or duplicate key: 0
+2027-01-01 20:27:03       PASS  cities: blank or duplicate key: 0
+2027-01-01 20:27:03       PASS  orders: more than one invoice: 0
+2027-01-01 20:27:03       PASS  order lines: order not found: 0
+2027-01-01 20:27:03       PASS  invoice lines: invoice not found: 0
+2027-01-01 20:27:03       PASS  invoices: order not found: 0
+2027-01-01 20:27:03       PASS  orders: customer not found: 0
+2027-01-01 20:27:03       PASS  order lines: quantity not above 0: 0
+2027-01-01 20:27:03       PASS  order lines: picked below 0 or above ordered: 0
+2027-01-01 20:27:03       PASS  order lines: negative price, or tax rate not 0 to 100: 0
+2027-01-01 20:27:03       PASS  invoice lines: quantity not above 0: 0
+2027-01-01 20:27:03       PASS  invoice lines: negative price, or tax rate not 0 to 100: 0
+2027-01-01 20:27:03       PASS  invoice lines: total is not quantity x price + tax: 0
+2027-01-01 20:27:03       PASS  orders: dated after the extract: 0
+2027-01-01 20:27:03       PASS  invoices: dated after the extract: 0
+2027-01-01 20:27:03       PASS  orders: before the customer account opened: 0
+2027-01-01 20:27:03       PASS  orders: expected delivery before order: 0
+2027-01-01 20:27:03       PASS  invoices: before the order: 0
+2027-01-01 20:27:03       PASS  invoices: delivered before invoiced: 0
+2027-01-01 20:27:03       WARN  orders: never invoiced: 3,085
+2027-01-01 20:27:03       WARN  invoices: more than 180 days after the order: 554
+2027-01-01 20:27:03       WARN  invoices: delivery not confirmed: 84
+2027-01-01 20:27:03       WARN  invoice lines: sold at a loss: 4,626
+2027-01-01 20:27:03       29 checks, 0 critical failures
+2027-01-01 20:27:03  RUN  src/02_ingest_olap.py --warehouse asb_olap_build.duckdb
+2027-01-01 20:27:06       Loading Wide World Importers OLAP tables...
+2027-01-01 20:27:06       Extract date: 2016-05-31
+2027-01-01 20:27:06       dim_date: 6,574 rows
+2027-01-01 20:27:06       dim_city: 37,941 rows
+2027-01-01 20:27:06       dim_customer: 664 rows
+2027-01-01 20:27:06       dim_employee: 20 rows
+2027-01-01 20:27:06       dim_stock_item: 228 rows
+2027-01-01 20:27:06       bridge_stock_item_group: 443 rows
+2027-01-01 20:27:06       fact_order: 231,412 rows
+2027-01-01 20:27:06       fact_sale: 228,265 rows
+2027-01-01 20:27:06  RUN  src/03_check_quality.py olap --warehouse asb_olap_build.duckdb
+2027-01-01 20:27:06       PASS  fact_order: row count differs from source: 0
+2027-01-01 20:27:06       PASS  fact_sale: row count differs from source: 0
+2027-01-01 20:27:06       PASS  fact_order: duplicate lines: 0
+2027-01-01 20:27:06       PASS  fact_sale: duplicate lines: 0
+2027-01-01 20:27:06       PASS  fact_sale: sales total differs, in cents: 0
+2027-01-01 20:27:06       PASS  fact_sale: profit total differs, in cents: 0
+2027-01-01 20:27:06       PASS  fact_order: unknown customer, city, salesperson or product: 0
+2027-01-01 20:27:06       PASS  fact_sale: unknown customer, city, salesperson or product: 0
+2027-01-01 20:27:06       PASS  fact_order: wrong customer version: 0
+2027-01-01 20:27:06       PASS  fact_sale: wrong customer version: 0
+2027-01-01 20:27:06       PASS  dim_customer: customer missing: 0
+2027-01-01 20:27:06       PASS  dim_stock_item: product missing: 0
+2027-01-01 20:27:06       PASS  dim_city: city missing: 0
+2027-01-01 20:27:06       PASS  dim_customer: not exactly one current version: 0
+2027-01-01 20:27:06       PASS  dim_customer: version ends before it starts: 0
+2027-01-01 20:27:06       PASS  dim_customer: overlapping versions: 0
+2027-01-01 20:27:06       PASS  dim_customer: new version with nothing changed: 0
+2027-01-01 20:27:06       17 checks, 0 critical failures
+2027-01-01 20:27:06  DONE batch 1
+2027-01-01 20:27:06  START batch 2, dated 2016-06-01
+2027-01-01 20:27:06  RUN  src/00_make_batch_2.py
+2027-01-01 20:27:09       Created data/batch_2: 3 changed customers, each with one new order.
+2027-01-01 20:27:09  RUN  src/01_ingest_csv.py --folder data/batch_2 --extract-date 2016-06-01
+2027-01-01 20:27:11       All 29 CSV files found in data/batch_2.
+2027-01-01 20:27:11       Creating tables for Wide World Importers OLTP...
+2027-01-01 20:27:11       Done. 29 tables loaded into asb_oltp.duckdb from data/batch_2, dated 2016-06-01.
+2027-01-01 20:27:11  RUN  src/03_check_quality.py oltp
+2027-01-01 20:27:11       PASS  orders: blank or duplicate key: 0
+2027-01-01 20:27:11       PASS  order lines: blank or duplicate key: 0
+2027-01-01 20:27:11       PASS  invoices: blank or duplicate key: 0
+2027-01-01 20:27:11       PASS  invoice lines: blank or duplicate key: 0
+2027-01-01 20:27:11       PASS  customers: blank or duplicate key: 0
+2027-01-01 20:27:11       PASS  products: blank or duplicate key: 0
+2027-01-01 20:27:11       PASS  people: blank or duplicate key: 0
+2027-01-01 20:27:11       PASS  cities: blank or duplicate key: 0
+2027-01-01 20:27:11       PASS  orders: more than one invoice: 0
+2027-01-01 20:27:11       PASS  order lines: order not found: 0
+2027-01-01 20:27:11       PASS  invoice lines: invoice not found: 0
+2027-01-01 20:27:11       PASS  invoices: order not found: 0
+2027-01-01 20:27:11       PASS  orders: customer not found: 0
+2027-01-01 20:27:11       PASS  order lines: quantity not above 0: 0
+2027-01-01 20:27:11       PASS  order lines: picked below 0 or above ordered: 0
+2027-01-01 20:27:11       PASS  order lines: negative price, or tax rate not 0 to 100: 0
+2027-01-01 20:27:11       PASS  invoice lines: quantity not above 0: 0
+2027-01-01 20:27:11       PASS  invoice lines: negative price, or tax rate not 0 to 100: 0
+2027-01-01 20:27:11       PASS  invoice lines: total is not quantity x price + tax: 0
+2027-01-01 20:27:11       PASS  orders: dated after the extract: 0
+2027-01-01 20:27:11       PASS  invoices: dated after the extract: 0
+2027-01-01 20:27:11       PASS  orders: before the customer account opened: 0
+2027-01-01 20:27:11       PASS  orders: expected delivery before order: 0
+2027-01-01 20:27:11       PASS  invoices: before the order: 0
+2027-01-01 20:27:11       PASS  invoices: delivered before invoiced: 0
+2027-01-01 20:27:11       WARN  orders: never invoiced: 3,085
+2027-01-01 20:27:11       WARN  invoices: more than 180 days after the order: 554
+2027-01-01 20:27:11       WARN  invoices: delivery not confirmed: 87
+2027-01-01 20:27:11       WARN  invoice lines: sold at a loss: 4,626
+2027-01-01 20:27:11       29 checks, 0 critical failures
+2027-01-01 20:27:11  RUN  src/02_ingest_olap.py --warehouse asb_olap_build.duckdb
+2027-01-01 20:27:12       Loading Wide World Importers OLAP tables...
+2027-01-01 20:27:12       Extract date: 2016-06-01
+2027-01-01 20:27:12       dim_date: 6,574 rows
+2027-01-01 20:27:12       dim_city: 37,941 rows
+2027-01-01 20:27:12       dim_customer: 667 rows
+2027-01-01 20:27:12       dim_employee: 20 rows
+2027-01-01 20:27:12       dim_stock_item: 228 rows
+2027-01-01 20:27:12       bridge_stock_item_group: 443 rows
+2027-01-01 20:27:12       fact_order: 231,420 rows
+2027-01-01 20:27:12       fact_sale: 228,273 rows
+2027-01-01 20:27:12  RUN  src/03_check_quality.py olap --warehouse asb_olap_build.duckdb
+2027-01-01 20:27:12       PASS  fact_order: row count differs from source: 0
+2027-01-01 20:27:12       PASS  fact_sale: row count differs from source: 0
+2027-01-01 20:27:12       PASS  fact_order: duplicate lines: 0
+2027-01-01 20:27:12       PASS  fact_sale: duplicate lines: 0
+2027-01-01 20:27:12       PASS  fact_sale: sales total differs, in cents: 0
+2027-01-01 20:27:12       PASS  fact_sale: profit total differs, in cents: 0
+2027-01-01 20:27:12       PASS  fact_order: unknown customer, city, salesperson or product: 0
+2027-01-01 20:27:12       PASS  fact_sale: unknown customer, city, salesperson or product: 0
+2027-01-01 20:27:12       PASS  fact_order: wrong customer version: 0
+2027-01-01 20:27:12       PASS  fact_sale: wrong customer version: 0
+2027-01-01 20:27:12       PASS  dim_customer: customer missing: 0
+2027-01-01 20:27:12       PASS  dim_stock_item: product missing: 0
+2027-01-01 20:27:12       PASS  dim_city: city missing: 0
+2027-01-01 20:27:12       PASS  dim_customer: not exactly one current version: 0
+2027-01-01 20:27:12       PASS  dim_customer: version ends before it starts: 0
+2027-01-01 20:27:12       PASS  dim_customer: overlapping versions: 0
+2027-01-01 20:27:12       PASS  dim_customer: new version with nothing changed: 0
+2027-01-01 20:27:12       17 checks, 0 critical failures
+2027-01-01 20:27:12  DONE batch 2
+2027-01-01 20:27:12  SUCCESS in 12 seconds.
