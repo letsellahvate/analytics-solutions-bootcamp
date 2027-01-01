@@ -1,0 +1,715 @@
+---
+title: "Can a map tell us which trees grow there? Predicting forest cover type"
+author: "Ellah Benerado"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    theme: cosmo
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE,
+                      fig.width = 7, fig.height = 4.3, dpi = 150)
+options(dplyr.summarise.inform = FALSE)
+
+library(tidyverse)
+library(ranger)      # random forest
+library(rpart)       # decision tree
+library(rpart.plot)
+library(class)       # k-nearest neighbours
+
+blue <- "#257de0"
+orange <- "#f47230"
+
+theme_set(
+  theme_minimal(base_size = 12) +
+    theme(panel.grid.minor = element_blank(), legend.position = "top",
+          plot.title = element_text(face = "bold"))
+)
+```
+
+# 1. Problem and data
+
+Checking every forest by foot is slow and expensive. I want to know if map measurements, like elevation and soil type, are enough to predict which of seven cover types grows on a piece of land.
+
+## Load the data
+
+The files go in the `data/` folder. They can be downloaded from [Kaggle](https://www.kaggle.com/competitions/forest-cover-type-prediction/data), or rebuilt with `get_data.R`.
+
+I used `get_data.R` for this run. Kaggle made its files from the public UCI Covertype data, so the script rebuilds them from there. The UCI file also has the answers for the test rows, so the script removes them. I never used them for training, tuning or scoring.
+
+```{r load}
+cover_names <- c("Spruce/Fir", "Lodgepole Pine", "Ponderosa Pine",
+                 "Cottonwood/Willow", "Aspen", "Douglas-fir", "Krummholz")
+
+train <- read_csv("data/train.csv", show_col_types = FALSE)
+test <- read_csv("data/test.csv", show_col_types = FALSE)
+
+wilderness_columns <- paste0("Wilderness_Area", 1:4)
+soil_columns <- paste0("Soil_Type", 1:40)
+numeric_columns <- setdiff(names(train),
+                           c("Id", "Cover_Type", wilderness_columns, soil_columns))
+
+tibble(file = c("train", "test"),
+       rows = c(nrow(train), nrow(test)),
+       columns = c(ncol(train), ncol(test)))
+
+setdiff(names(train), names(test))
+```
+
+Each row is one 30 x 30 metre patch of land.
+
+### Q1. How many observations and predictors are available?
+
+There are 15,120 training rows and 565,892 test rows. There are 54 predictors: 10 numeric, 4 wilderness areas and 40 soil types. `Id` is not a predictor, and `Cover_Type` is the only column missing from the test file.
+
+# 2. Data quality
+
+### Q2. How is `Cover_Type` distributed in the training data?
+
+```{r q2}
+train |>
+  count(Cover_Type) |>
+  mutate(name = cover_names[Cover_Type], share = n / sum(n))
+```
+
+It is perfectly balanced, with 2,160 rows for each type. Real forests are not like this, so the training data was sampled on purpose.
+
+### Q3. Are there missing, duplicated, impossible or unusual values?
+
+```{r q3}
+quality <- function(data) {
+  tibble(
+    missing = sum(is.na(data)),
+    duplicate_ids = sum(duplicated(data$Id)),
+    duplicate_rows = sum(duplicated(select(data, -Id))),
+    not_one_wilderness = sum(rowSums(data[wilderness_columns]) != 1),
+    not_one_soil = sum(rowSums(data[soil_columns]) != 1)
+  )
+}
+bind_rows(train = quality(train), test = quality(test), .id = "file")
+
+table(sapply(train, class))
+
+summary(train[numeric_columns])
+
+# Columns that never change, and columns that almost never change
+names(train)[sapply(train, n_distinct) == 1]
+length(caret::nearZeroVar(select(train, -Id, -Cover_Type)))
+
+# Values worth a second look
+train |>
+  summarise(hillshade_3pm_is_0 = sum(Hillshade_3pm == 0),
+            median_slope_when_0 = median(Slope[Hillshade_3pm == 0]),
+            median_slope_overall = median(Slope),
+            below_water = sum(Vertical_Distance_To_Hydrology < 0),
+            aspect_is_360 = sum(Aspect == 360))
+```
+
+The data is clean. There are no missing values or duplicates, and every row has exactly one wilderness area and one soil type, so I didn't need to fix any. All columns are numbers.
+
+- **Constant columns:** Soil Types 7 and 15 never appear in the training data. They do appear in 108 test rows, so the model knows nothing about those soils.
+- **Almost constant:** 36 of the 54 predictors, mostly rare soil types. I kept them because a rare soil can still point to one cover type.
+- **Hillshade of 0 at 3pm:** 88 rows. These are on very steep land (median slope 38°), so full shade makes sense.
+- **Negative vertical distance to water:** 1,139 rows. This just means the land is below the water.
+
+### Q4. Do the training and test sets look similar?
+
+```{r q4, fig.height=3.6}
+bind_rows(train = train, test = test, .id = "file") |>
+  group_by(file) |>
+  summarise(across(all_of(c("Elevation", "Slope", "Horizontal_Distance_To_Roadways",
+                            "Horizontal_Distance_To_Fire_Points")), median),
+            across(all_of(wilderness_columns), mean)) |>
+  pivot_longer(-file) |>
+  pivot_wider(names_from = file)
+
+bind_rows(Train = select(train, Elevation), Test = select(test, Elevation), .id = "file") |>
+  ggplot(aes(Elevation, colour = file)) +
+  geom_density(linewidth = 1) +
+  scale_colour_manual(values = c(Train = blue, Test = orange)) +
+  labs(title = "The test set has more high-elevation land",
+       x = "Elevation (m)", y = "Density", colour = NULL)
+```
+
+No. The test land is higher (median 2,999 m against 2,752 m) and farther from roads. Wilderness Area 4 is 31% of the training data but only 6% of the test data. So my local score may not match the Kaggle score.
+
+# 3. Exploratory analysis
+
+```{r categories}
+# Turn the 0/1 columns back into one wilderness and one soil column for the charts
+explore <- train |>
+  mutate(
+    cover = factor(cover_names[Cover_Type], levels = cover_names),
+    wilderness = max.col(as.matrix(train[wilderness_columns])),
+    soil = max.col(as.matrix(train[soil_columns]))
+  )
+```
+
+### Q5. How does elevation vary across cover types?
+
+```{r q5}
+explore |>
+  group_by(cover) |>
+  summarise(q1 = quantile(Elevation, 0.25), median = median(Elevation),
+            q3 = quantile(Elevation, 0.75)) |>
+  arrange(median)
+
+ggplot(explore, aes(Elevation, fct_reorder(cover, Elevation))) +
+  geom_boxplot(fill = blue, alpha = 0.35, colour = "grey30", outlier.size = 0.5) +
+  labs(title = "Elevation separates most of the cover types",
+       x = "Elevation (m)", y = NULL)
+```
+
+Elevation separates the types very well. Cottonwood/Willow is the lowest (median 2,231 m) and Krummholz the highest (3,364 m). But Ponderosa Pine and Douglas-fir are almost the same height (2,409 and 2,430 m), and Lodgepole Pine overlaps with both Spruce/Fir and Aspen.
+
+### Q6. How do slope and aspect differ?
+
+Aspect is a compass direction, so 359° and 1° are almost the same. I used its north and east parts instead of the raw degrees.
+
+```{r q6}
+explore |>
+  group_by(cover) |>
+  summarise(slope = median(Slope),
+            north = mean(cospi(Aspect / 180)),
+            east = mean(sinpi(Aspect / 180)))
+
+ggplot(explore, aes(Aspect)) +
+  geom_histogram(binwidth = 30, boundary = 0, fill = blue, colour = "white") +
+  facet_wrap(~cover, ncol = 4) +
+  scale_x_continuous(breaks = c(0, 90, 180, 270), labels = c("N", "E", "S", "W")) +
+  labs(title = "Douglas-fir faces north, Cottonwood/Willow faces east",
+       x = "Direction the slope faces", y = "Rows")
+```
+
+The low-elevation types are on steeper land (median 18 to 21°), and Spruce/Fir is on the flattest (12°). Douglas-fir mostly faces north and Cottonwood/Willow mostly east. This helps because Douglas-fir and Ponderosa Pine are at the same height but face different ways.
+
+### Q7. Are some types closer to water, roads or fire points?
+
+```{r q7}
+explore |>
+  select(cover, Water = Horizontal_Distance_To_Hydrology,
+         Roads = Horizontal_Distance_To_Roadways,
+         `Fire points` = Horizontal_Distance_To_Fire_Points) |>
+  pivot_longer(-cover) |>
+  group_by(cover, name) |>
+  summarise(median = median(value)) |>
+  ggplot(aes(median, fct_rev(cover))) +
+  geom_col(fill = blue, width = 0.65) +
+  geom_text(aes(label = scales::comma(round(median))), hjust = -0.15, size = 3) +
+  facet_wrap(~name, scales = "free_x") +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.35)), n.breaks = 3) +
+  labs(title = "Cottonwood/Willow grows right beside water",
+       x = "Median distance (m)", y = NULL)
+```
+
+Yes. Cottonwood/Willow is usually only 30 m from water, while the others are 134 to 270 m away. Ponderosa Pine, Cottonwood/Willow and Douglas-fir are all within about 1,000 m of roads and fire points. The high-elevation types are about twice as far.
+
+### Q8. Which wilderness areas go with which types?
+
+```{r q8}
+explore |>
+  count(cover, wilderness) |>
+  group_by(cover) |>
+  mutate(share = n / sum(n)) |>
+  ungroup() |>
+  complete(cover, wilderness, fill = list(share = 0)) |>
+  ggplot(aes(factor(wilderness), fct_rev(cover), fill = share)) +
+  geom_tile(colour = "white", linewidth = 1) +
+  geom_text(aes(label = scales::percent(share, 1), colour = share > 0.55), size = 3.5) +
+  scale_fill_gradient(low = "#eef4fc", high = "#1a5fb0", guide = "none") +
+  scale_colour_manual(values = c("grey20", "white"), guide = "none") +
+  labs(title = "All Cottonwood/Willow is in Wilderness Area 4",
+       x = "Wilderness area", y = NULL)
+```
+
+All of the Cottonwood/Willow is in Area 4. Area 4 has almost no Spruce/Fir, Lodgepole, Aspen or Krummholz. Area 3 has six of the seven types, so it doesn't help much on its own.
+
+### Q9. Which soil types are the most informative?
+
+```{r q9}
+# Most common soils for each type
+explore |>
+  count(cover, soil) |>
+  group_by(cover) |>
+  mutate(share = n / sum(n)) |>
+  slice_max(n, n = 3) |>
+  summarise(top_soils = paste0(soil, " (", scales::percent(share, 1), ")", collapse = ", "))
+
+# Soils that mostly belong to one type (at least 100 rows)
+explore |>
+  count(soil, cover) |>
+  group_by(soil) |>
+  mutate(rows = sum(n), share = n / rows) |>
+  filter(rows >= 100) |>
+  slice_max(share, n = 1) |>
+  ungroup() |>
+  slice_max(share, n = 8) |>
+  select(soil, cover, rows, share)
+```
+
+Soils 35, 38, 39 and 40 are 88 to 96% Krummholz, Soil 12 is 89% Lodgepole Pine, and Soil 3 is 83% Cottonwood/Willow. Soil 10 is less helpful because both Douglas-fir and Ponderosa Pine have it a lot. Soil 29 has the same problem with Spruce/Fir, Lodgepole Pine and Aspen.
+
+### Q10. Which numeric predictors are strongly correlated?
+
+```{r q10, fig.height=5}
+cor(train[numeric_columns]) |>
+  as_tibble(rownames = "a") |>
+  pivot_longer(-a, names_to = "b", values_to = "r") |>
+  mutate(across(c(a, b), \(x) factor(x, levels = numeric_columns,
+    labels = c("Elevation", "Aspect", "Slope", "Water (horizontal)", "Water (vertical)",
+               "Roads", "Shade 9am", "Shade noon", "Shade 3pm", "Fire points")))) |>
+  filter(as.integer(a) > as.integer(b)) |>
+  ggplot(aes(b, fct_rev(a), fill = r)) +
+  geom_tile(colour = "white", linewidth = 1) +
+  geom_text(aes(label = sprintf("%.2f", r)), size = 3) +
+  scale_fill_gradient2(low = orange, mid = "grey95", high = blue, limits = c(-1, 1),
+                       guide = "none") +
+  labs(title = "The hillshade columns repeat each other", x = NULL, y = NULL) +
+  theme(axis.text.x = element_text(angle = 40, hjust = 1), panel.grid = element_blank())
+```
+
+Morning and afternoon hillshade are the strongest pair (-0.78), since a slope facing the morning sun is shaded later. Next are horizontal and vertical distance to water (0.65), and aspect with 3pm hillshade (0.64). This is fine for trees, but it makes importance harder to read because related columns share the credit.
+
+# 4. Feature engineering
+
+```{r features}
+add_features <- function(data) {
+  data |>
+    mutate(
+      water_distance = sqrt(Horizontal_Distance_To_Hydrology^2 +
+                              Vertical_Distance_To_Hydrology^2),
+      water_elevation = Elevation - Vertical_Distance_To_Hydrology,
+      hillshade_mean = (Hillshade_9am + Hillshade_Noon + Hillshade_3pm) / 3,
+      hillshade_change = Hillshade_9am - Hillshade_3pm,
+      nearest_feature = pmin(Horizontal_Distance_To_Hydrology,
+                             Horizontal_Distance_To_Roadways,
+                             Horizontal_Distance_To_Fire_Points),
+      aspect_north = cospi(Aspect / 180),
+      aspect_east = sinpi(Aspect / 180)
+    )
+}
+
+new_features <- c("water_distance", "water_elevation", "hillshade_mean",
+                  "hillshade_change", "nearest_feature", "aspect_north", "aspect_east")
+
+train_ready <- train |>
+  mutate(Cover_Type = factor(Cover_Type)) |>
+  add_features()
+```
+
+| Feature | Why I added it |
+|---|---|
+| `water_distance` | Straight-line distance to water, using both directions |
+| `water_elevation` | Elevation of the nearest water |
+| `hillshade_mean` | Overall sunlight in the day |
+| `hillshade_change` | Morning sun compared with afternoon sun |
+| `nearest_feature` | How close the land is to any water, road or fire point |
+| `aspect_north`, `aspect_east` | Fixes the problem that 0° and 360° are the same direction |
+
+Each feature only uses values from its own row, so nothing leaks from the validation or test data. The soil and wilderness columns stay as 0/1 for the models.
+
+# 5. Validation strategy
+
+I kept 20% of the training data as a validation set, with the types still balanced. I chose the settings with 5-fold cross-validation on the other 80%. All models use the same folds and the same validation rows, and the seed is 123.
+
+```{r split}
+set.seed(123)
+fit_rows <- caret::createDataPartition(train_ready$Cover_Type, p = 0.8, list = FALSE)[, 1]
+fit_data <- train_ready[fit_rows, ] |> select(-Id)
+validation <- train_ready[-fit_rows, ]
+
+set.seed(123)
+folds <- caret::createFolds(fit_data$Cover_Type, k = 5)
+
+c(fit = nrow(fit_data), validation = nrow(validation))
+table(validation$Cover_Type)
+
+# Run the 5 folds at the same time (one by one on Windows)
+cores <- if (.Platform$OS.type == "windows") 1 else min(5, parallel::detectCores())
+each_fold <- function(f) {
+  simplify2array(parallel::mclapply(folds, f, mc.cores = cores))
+}
+
+# Average accuracy over the 5 folds
+cv_accuracy <- function(predict_fold) {
+  mean(each_fold(function(rows) {
+    set.seed(123)
+    guess <- predict_fold(fit_data[-rows, ], fit_data[rows, ])
+    mean(guess == fit_data$Cover_Type[rows])
+  }))
+}
+
+# Precision, recall and F1 for each type
+class_scores <- function(actual, predicted) {
+  counts <- table(actual, predicted)
+  tibble(
+    cover = cover_names,
+    precision = ifelse(colSums(counts) == 0, 0, diag(counts) / colSums(counts)),
+    recall = diag(counts) / rowSums(counts),
+    f1 = ifelse(precision + recall == 0, 0, 2 * precision * recall / (precision + recall))
+  )
+}
+
+overall_scores <- function(actual, predicted) {
+  scores <- class_scores(actual, predicted)
+  tibble(accuracy = mean(actual == predicted), macro_precision = mean(scores$precision),
+         macro_recall = mean(scores$recall), macro_f1 = mean(scores$f1))
+}
+```
+
+# 6. Models
+
+## Baseline
+
+### Q11. How well does the zero-rule baseline do?
+
+```{r q11}
+most_common <- names(which.max(table(fit_data$Cover_Type)))
+baseline_guess <- factor(rep(most_common, nrow(validation)), levels = 1:7)
+
+overall_scores(validation$Cover_Type, baseline_guess)
+```
+
+Poorly, as expected. It gets 14.3% accuracy and a macro F1 of 0.036, because it gives every row the same answer.
+
+## Decision tree
+
+`cp` controls how much the tree is cut back. A lower value gives a bigger tree.
+
+```{r tree}
+cp_values <- c(0.01, 0.003, 0.001, 0.0003, 0.0001, 0)
+
+tree_cv <- each_fold(function(rows) {
+  full <- rpart(Cover_Type ~ ., fit_data[-rows, ], cp = 0, minsplit = 10, xval = 0)
+  sapply(cp_values, function(cp) {
+    mean(predict(prune(full, cp = cp), fit_data[rows, ], type = "class") ==
+           fit_data$Cover_Type[rows])
+  })
+})
+tibble(cp = cp_values, cv_accuracy = rowMeans(tree_cv))
+
+best_cp <- cp_values[which.max(rowMeans(tree_cv))]
+tree_model <- rpart(Cover_Type ~ ., fit_data, cp = 0, minsplit = 10, xval = 0) |>
+  prune(cp = best_cp)
+tree_guess <- predict(tree_model, validation, type = "class")
+
+sum(tree_model$frame$var == "<leaf>")
+```
+
+The best tree has 261 end points, so it is too big to read. Here are only its first few splits:
+
+```{r tree-plot, fig.height=4.8}
+# A small version, only to show the main rules
+rpart.plot(prune(tree_model, cp = 0.03), type = 4, extra = 0, box.palette = "Blues",
+           roundint = FALSE)
+```
+
+The numbers in the boxes are cover types. The first splits are all about elevation: low land goes to Cottonwood/Willow (4) or Douglas-fir (6), and the highest land to Krummholz (7).
+
+## K-nearest neighbours
+
+KNN predicts from the most similar rows. Columns with big numbers, like distance to roads, count more unless the columns are scaled. That is why scaling is the usual advice. I tried both ways.
+
+```{r knn}
+continuous <- c(numeric_columns, new_features)
+
+knn_guess <- function(from, to, k, scaled) {
+  a <- as.matrix(from[continuous])
+  b <- as.matrix(to[continuous])
+  if (scaled) {
+    centre <- colMeans(a)     # learned from the training rows only
+    spread <- apply(a, 2, sd)
+    a <- scale(a, centre, spread)
+    b <- scale(b, centre, spread)
+  }
+  flags <- c(wilderness_columns, soil_columns)
+  knn(cbind(a, as.matrix(from[flags])), cbind(b, as.matrix(to[flags])),
+      from$Cover_Type, k = k)
+}
+
+knn_cv <- expand_grid(k = c(1, 3, 5, 9), scaled = c(FALSE, TRUE)) |>
+  mutate(cv_accuracy = map2_dbl(k, scaled, \(k, scaled)
+    cv_accuracy(\(from, to) knn_guess(from, to, k, scaled))))
+knn_cv |> pivot_wider(names_from = scaled, values_from = cv_accuracy, names_prefix = "scaled_")
+
+set.seed(123)
+knn_raw <- knn_guess(fit_data, validation, k = 1, scaled = FALSE)
+knn_scaled <- knn_guess(fit_data, validation, k = 1, scaled = TRUE)
+```
+
+### Q16. Does scaling matter for a distance-based model?
+
+Yes, but not the way I expected. Scaling made it worse: 77.9% compared with 83.8% in cross-validation at k = 1.
+
+I think this is because scaling makes every column count equally. Elevation is the most useful column, and without scaling its big numbers give it more weight. After scaling, it counts the same as each of the five hillshade columns. So scaling is a good default, but it should still be tested.
+
+## Random forest
+
+A random forest is many trees that vote. `mtry` is how many columns each split can choose from.
+
+```{r forest}
+# One recipe for every forest in this report. Ties go to the first type,
+# so the results are the same on every run.
+fit_forest <- function(data, trees, mtry, threads = NULL) {
+  ranger(Cover_Type ~ ., data, num.trees = trees, mtry = mtry, min.node.size = 1,
+         probability = TRUE, seed = 123, num.threads = threads)
+}
+pick_class <- function(probability) {
+  factor(colnames(probability)[max.col(probability, "first")], levels = 1:7)
+}
+predict_forest <- function(model, data) pick_class(predict(model, data)$predictions)
+
+forest_cv <- tibble(mtry = c(8, 15, 25, 35)) |>
+  mutate(cv_accuracy = map_dbl(mtry, \(m) cv_accuracy(\(from, to) {
+    predict_forest(fit_forest(from, trees = 200, mtry = m, threads = 2), to)
+  })))
+forest_cv
+
+best_mtry <- forest_cv$mtry[which.max(forest_cv$cv_accuracy)]
+forest_model <- fit_forest(fit_data, trees = 500, mtry = best_mtry)
+forest_probability <- predict(forest_model, validation)$predictions
+forest_guess <- pick_class(forest_probability)
+```
+
+`mtry = 35` was the best, but anything from 15 up is almost the same.
+
+# 7. Comparing the models
+
+```{r compare}
+comparison <- bind_rows(
+  `Baseline` = overall_scores(validation$Cover_Type, baseline_guess),
+  `Decision tree` = overall_scores(validation$Cover_Type, tree_guess),
+  `KNN, scaled` = overall_scores(validation$Cover_Type, knn_scaled),
+  `KNN, not scaled` = overall_scores(validation$Cover_Type, knn_raw),
+  `Random forest` = overall_scores(validation$Cover_Type, forest_guess),
+  .id = "model"
+) |>
+  arrange(desc(accuracy))
+comparison |> mutate(across(-model, \(x) round(x, 3)))
+```
+
+### Q12. Which model has the highest validation accuracy?
+
+The random forest, with 86.9%. KNN without scaling is close at 85.1%. The decision tree gets 78.3%.
+
+### Q13. Which model has the strongest macro F1?
+
+Also the random forest, with 0.866. It was the best in cross-validation too, so I chose it as my final model. Accuracy and macro F1 are almost the same here because the types are balanced.
+
+# 8. Looking at the errors
+
+### Q14. Which types are the easiest and hardest to identify?
+
+```{r q14}
+class_scores(validation$Cover_Type, forest_guess) |>
+  arrange(desc(f1)) |>
+  mutate(across(-cover, \(x) round(x, 3)))
+```
+
+- **Easiest:** Cottonwood/Willow (F1 0.97), Krummholz (0.94) and Aspen (0.92). The first two sit at the lowest and highest elevations.
+- **Hardest:** Lodgepole Pine (0.73) and Spruce/Fir (0.77). The model finds only 67% of the Lodgepole Pine.
+
+### Q15. Which pairs are confused the most?
+
+```{r q15}
+checked <- validation |>
+  transmute(
+    Id,
+    actual = factor(cover_names[Cover_Type], levels = cover_names),
+    predicted = factor(cover_names[forest_guess], levels = cover_names),
+    correct = actual == predicted,
+    Elevation,
+    wilderness = max.col(as.matrix(validation[wilderness_columns])),
+    soil = max.col(as.matrix(validation[soil_columns])),
+    # Gap between the top two probabilities. A small gap means the model was unsure.
+    gap = apply(forest_probability, 1, \(p) -diff(sort(p, decreasing = TRUE)[1:2]))
+  ) |>
+  bind_cols(as_tibble(forest_probability) |> rename_with(\(x) paste0("probability_", x)))
+
+dir.create("results", showWarnings = FALSE)
+write_csv(checked, "results/validation_predictions.csv")
+
+checked |>
+  count(actual, predicted) |>
+  complete(actual, predicted, fill = list(n = 0)) |>
+  ggplot(aes(predicted, fct_rev(actual), fill = n)) +
+  geom_tile(colour = "white", linewidth = 1) +
+  geom_text(aes(label = n, colour = n > 220), size = 3.5) +
+  scale_fill_gradient(low = "#eef4fc", high = "#1a5fb0", guide = "none") +
+  scale_colour_manual(values = c("grey20", "white"), guide = "none") +
+  labs(title = "Spruce/Fir and Lodgepole Pine get mixed up the most",
+       x = "Predicted", y = "Actual") +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1), panel.grid = element_blank())
+
+# Count each pair in both directions
+checked |>
+  filter(!correct) |>
+  mutate(pair = map2_chr(as.character(actual), as.character(predicted),
+                         \(a, b) paste(sort(c(a, b)), collapse = " / "))) |>
+  count(pair, sort = TRUE) |>
+  mutate(share_of_errors = n / sum(n)) |>
+  slice_head(n = 5)
+```
+
+Spruce/Fir and Lodgepole Pine are about a third of all errors (137 of 397). Next are Douglas-fir and Ponderosa Pine with 19%. Both pairs share similar elevations and soils.
+
+### Where do the errors happen?
+
+```{r errors}
+# Elevation ranges for the most confused pairs
+checked |>
+  filter(actual %in% cover_names[c(1, 2, 3, 6)]) |>
+  group_by(actual, correct) |>
+  summarise(rows = n(), q1 = quantile(Elevation, 0.25), median = median(Elevation),
+            q3 = quantile(Elevation, 0.75))
+
+checked |> group_by(wilderness) |> summarise(rows = n(), error_rate = mean(!correct))
+
+checked |>
+  group_by(soil) |>
+  summarise(rows = n(), error_rate = mean(!correct)) |>
+  filter(rows >= 50) |>
+  slice_max(error_rate, n = 5)
+
+checked |>
+  group_by(correct) |>
+  summarise(rows = n(), median_gap = median(gap), share_unsure = mean(gap < 0.2))
+```
+
+- **Elevation:** yes, the errors overlap. Lodgepole Pine that was missed sits higher (median 3,032 m) than Lodgepole Pine that was correct (2,922 m), which is closer to Spruce/Fir. Missed Spruce/Fir is lower than usual. For Ponderosa Pine and Douglas-fir, elevation barely differs, so it can't separate them.
+- **Wilderness:** Area 2 has the highest error rate (21%), but only 96 rows. Area 4 has the lowest (9%).
+- **Soil:** Soil 11 is the worst (29% wrong), then Soil 32 (25%).
+- **Close calls:** yes. In 40% of the errors, the top two probabilities were less than 0.2 apart. For correct answers it was only 8%.
+
+# 9. What the model uses
+
+### Q17. Which variables matter the most?
+
+I shuffled one variable at a time in the validation data and checked how much the accuracy dropped. Columns that say the same thing, like all the soil types, were shuffled together.
+
+```{r q17}
+groups <- list(
+  `Elevation (and water elevation)` = c("Elevation", "water_elevation"),
+  `Soil type` = soil_columns,
+  `Wilderness area` = wilderness_columns,
+  `Distance to roads` = "Horizontal_Distance_To_Roadways",
+  `Distance to fire points` = "Horizontal_Distance_To_Fire_Points",
+  `Distance to water` = c("Horizontal_Distance_To_Hydrology",
+                          "Vertical_Distance_To_Hydrology", "water_distance"),
+  `Nearest feature` = "nearest_feature",
+  `Hillshade` = c("Hillshade_9am", "Hillshade_Noon", "Hillshade_3pm",
+                  "hillshade_mean", "hillshade_change"),
+  `Aspect` = c("Aspect", "aspect_north", "aspect_east"),
+  `Slope` = "Slope"
+)
+
+forest_accuracy <- function(data) mean(predict_forest(forest_model, data) == data$Cover_Type)
+
+set.seed(123)
+importance <- map_dbl(groups, \(columns) mean(replicate(5, {
+  shuffled <- validation
+  shuffled[columns] <- validation[sample(nrow(validation)), columns]
+  forest_accuracy(validation) - forest_accuracy(shuffled)
+}))) |>
+  enframe(name = "variable", value = "drop")
+
+ggplot(importance, aes(drop, fct_reorder(variable, drop))) +
+  geom_col(fill = blue, width = 0.65) +
+  geom_text(aes(label = sprintf("%.1f", 100 * drop)), hjust = -0.2, size = 3.5) +
+  scale_x_continuous(labels = scales::percent, expand = expansion(mult = c(0, 0.12))) +
+  labs(title = "Elevation matters far more than anything else",
+       x = "Drop in accuracy when shuffled (percentage points)", y = NULL)
+```
+
+Elevation is the clear winner. Shuffling it drops accuracy by about 61 points. Distance to roads is next (9.7), then wilderness area, distance to water and soil type (about 7 each). Slope adds almost nothing.
+
+This shows what the model uses, not what makes the trees grow there. Roads don't cause a cover type. They probably just tell the model where the land is.
+
+### Did my new features help?
+
+I trained the forest on the original columns, then added one new feature at a time.
+
+```{r ablation}
+original <- c(numeric_columns, wilderness_columns, soil_columns, "Cover_Type")
+
+forest_with <- function(extra) {
+  cv_accuracy(\(from, to) predict_forest(
+    fit_forest(from[c(original, extra)], trees = 200, mtry = 15, threads = 2), to))
+}
+
+tibble(added = c("nothing", new_features)) |>
+  mutate(cv_accuracy = map_dbl(added, \(x) forest_with(setdiff(x, "nothing"))),
+         gain = cv_accuracy - cv_accuracy[1]) |>
+  arrange(desc(gain))
+```
+
+Only `water_elevation` helped, and only by 0.6 points. The others changed the score by less than 0.4 points either way, which is too small to mean anything. The forest can already work most of them out from the original columns.
+
+# 10. Kaggle submission
+
+I trained the same forest again on all 15,120 rows, then predicted the test set.
+
+```{r submission}
+final_model <- fit_forest(select(train_ready, -Id), trees = 500, mtry = best_mtry)
+test_guess <- predict_forest(final_model, add_features(test))
+
+submission <- tibble(Id = as.integer(test$Id),
+                     Cover_Type = as.integer(as.character(test_guess)))
+
+# Checks from the brief
+sample_file <- read_csv("data/sampleSubmission.csv", show_col_types = FALSE)
+stopifnot(
+  identical(names(submission), c("Id", "Cover_Type")),
+  nrow(submission) == nrow(test),
+  all(submission$Id == sample_file$Id),
+  !any(duplicated(submission$Id)),
+  !any(is.na(submission)),
+  all(submission$Cover_Type %in% 1:7)
+)
+
+write_csv(submission, "submission.csv")
+
+submission |> count(Cover_Type) |> mutate(name = cover_names[Cover_Type], share = n / sum(n))
+```
+
+```{r expected}
+# Rough guess of the Kaggle score: accuracy per type, weighted by the predicted test mix
+recall <- class_scores(validation$Cover_Type, forest_guess)$recall
+share <- as.numeric(prop.table(table(test_guess)))
+sum(recall * share)
+```
+
+The file passed all the checks.
+
+**My expected score is about 0.76, lower than the 0.87 I got locally.** The model predicts that 77% of the test land is Spruce/Fir or Lodgepole Pine, and those are its two weakest types. This is a rough guess, because it uses the model's own predictions for the test mix.
+
+**Kaggle public score:** not submitted yet.
+
+# 11. Reflection
+
+1. **Which variables differ most across types?** Elevation, by far. Distance to water and wilderness area also stand out for Cottonwood/Willow.
+2. **Most useful engineered feature?** `water_elevation`, with a gain of 0.6 points. It joins elevation and height above water in one number.
+3. **How was the comparison fair?** Same folds, same validation rows, same seed and same predictors for every model.
+4. **Why the random forest?** It had the best accuracy and macro F1, in both cross-validation and validation.
+5. **Most confused types?** Spruce/Fir with Lodgepole Pine, then Douglas-fir with Ponderosa Pine.
+6. **Why might they be confused?** They grow at similar elevations and on some of the same soils.
+7. **Compared with the baseline?** 86.9% against 14.3%, so about six times better.
+8. **Kaggle compared with local?** I don't have the Kaggle score yet. I expect about 0.76 against 0.87.
+9. **What could explain a gap?** The training data is balanced but the test data isn't. It has much more of the two types my model finds hardest.
+10. **What other data would help?** Exact coordinates, rainfall, temperature, satellite images and past fires.
+
+# 12. Limitations
+
+- The training data has equal numbers of each type, which is not how real forests look.
+- My validation rows were picked at random, so some may be right beside training rows. This can make the local score look better than it would in a new area.
+- The data only covers four wilderness areas in Colorado, so it may not work in other places.
+- I used the validation set to compare the models, so the winner's score may be slightly high.
+- Two soil types in the test data never appear in training.
+- Importance does not prove cause.
+
+---
+
+**AI use:** I used Claude (an AI assistant) to help with the code and draft the answers. I reviewed the report before submitting it.
