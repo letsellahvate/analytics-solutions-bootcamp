@@ -1,0 +1,158 @@
+createOrReplace
+
+	relationship order_date
+		fromColumn: fact_order.purchase_date
+		toColumn: dim_date.date
+
+	ref table fact_order
+
+		measure 'Sales' = CALCULATE(SUM(fact_order_item[price]), fact_order[is_sale] = 1)
+			formatString: \R$ #,0
+
+		measure 'Orders' = CALCULATE(COUNTROWS(fact_order), fact_order[is_sale] = 1)
+			formatString: #,0
+
+		measure 'Average order value' = DIVIDE([Sales], [Orders])
+			formatString: \R$ #,0.00
+
+		measure 'Customers' = CALCULATE(DISTINCTCOUNT(fact_order[customer_unique_id]), fact_order[is_sale] = 1)
+			formatString: #,0
+
+		measure 'Repeat customer rate' = DIVIDE(CALCULATE([Customers], dim_customer[customer_type] = "Repeat") + 0, [Customers])
+			formatString: 0.0%
+
+		measure 'Delivered orders' = CALCULATE(COUNTROWS(fact_order), fact_order[is_delivered] = 1)
+			formatString: #,0
+
+		measure 'Late rate' = CALCULATE(AVERAGE(fact_order[is_late]), fact_order[is_delivered] = 1)
+			formatString: 0.0%
+
+		measure 'Late rate (100+ orders)' = IF([Delivered orders] >= 100, [Late rate])
+			formatString: 0.0%
+
+		measure 'Average review' = CALCULATE(AVERAGE(fact_order[review_score]), fact_order[is_sale] = 1)
+			formatString: 0.00
+
+		measure 'Delivered review (100+ orders)' = IF([Delivered orders] >= 100, CALCULATE(AVERAGE(fact_order[review_score]), fact_order[is_delivered] = 1))
+			formatString: 0.00
+
+		measure 'Low review rate' = DIVIDE(CALCULATE(COUNTROWS(fact_order), fact_order[is_delivered] = 1, fact_order[review_score] <= 2, NOT ISBLANK(fact_order[review_score])) + 0, CALCULATE(COUNT(fact_order[review_score]), fact_order[is_delivered] = 1))
+			formatString: 0.0%
+
+		measure 'Median delivery days' = CALCULATE(MEDIAN(fact_order[delivery_days]), fact_order[is_delivered] = 1)
+			formatString: 0.0
+
+		measure 'Seller days' = CALCULATE(AVERAGE(fact_order[seller_days]), fact_order[is_delivered] = 1)
+			formatString: 0.0
+
+		measure 'Carrier days' = CALCULATE(AVERAGE(fact_order[carrier_days]), fact_order[is_delivered] = 1)
+			formatString: 0.0
+
+		measure 'Order count' = COUNTROWS(fact_order)
+			formatString: #,0
+
+		measure 'Average order value (100+ orders)' = IF([Orders] >= 100, [Average order value])
+			formatString: \R$ #,0
+
+		measure 'Spend per customer' = DIVIDE([Sales], [Customers])
+			formatString: \R$ #,0.00
+
+		measure 'Promised days' = CALCULATE(AVERAGE(fact_order[estimated_days]), fact_order[is_delivered] = 1)
+			formatString: 0.0
+
+		measure 'Reviews' = CALCULATE(COUNT(fact_order[review_score]), fact_order[is_sale] = 1)
+			formatString: #,0
+
+		measure 'On-time low review rate' = CALCULATE([Low review rate], fact_order[is_late] = 0)
+			formatString: 0.0%
+
+		measure 'Top 20% sellers share' = VAR sellers = FILTER(ADDCOLUMNS(VALUES(dim_seller[seller_id]), "@s", [Sales]), [@s] > 0) RETURN DIVIDE(SUMX(TOPN(ROUND(COUNTROWS(sellers) * 0.2, 0), sellers, [@s]), [@s]), [Sales])
+			formatString: 0.0%
+
+		measure 'Sales note' = VAR this_year = CALCULATE([Sales], REMOVEFILTERS(dim_date), dim_date[month_sort] >= 201801, dim_date[month_sort] <= 201808) VAR last_year = CALCULATE([Sales], REMOVEFILTERS(dim_date), dim_date[month_sort] >= 201701, dim_date[month_sort] <= 201708) RETURN IF(last_year > 0, FORMAT(DIVIDE(this_year, last_year) - 1, "+0%;-0%") & " Jan-Aug 2018 vs 2017", "No sales in Jan-Aug 2017")
+
+		measure 'Orders note' = VAR this_year = CALCULATE([Orders], REMOVEFILTERS(dim_date), dim_date[month_sort] >= 201801, dim_date[month_sort] <= 201808) VAR last_year = CALCULATE([Orders], REMOVEFILTERS(dim_date), dim_date[month_sort] >= 201701, dim_date[month_sort] <= 201708) RETURN IF(last_year > 0, FORMAT(DIVIDE(this_year, last_year) - 1, "+0%;-0%") & " Jan-Aug 2018 vs 2017", "No sales in Jan-Aug 2017")
+
+		measure 'Order value note' = FORMAT(DIVIDE(CALCULATE(COUNTROWS(fact_order_item), fact_order[is_sale] = 1), [Orders]), "0.00") & " items per order"
+
+		measure 'Customers note' = FORMAT([Repeat customer rate], "0.0%") & " bought more than once"
+
+		measure 'Late note' = FORMAT(CALCULATE(COUNTROWS(fact_order), fact_order[is_late] = 1) + 0, "#,0") & " late orders"
+
+		measure 'Review note' = FORMAT(DIVIDE(CALCULATE([Reviews], fact_order[review_score] = 5) + 0, [Reviews]), "0%") & " gave 5 stars"
+
+		measure 'Repeat note' = FORMAT(CALCULATE([Customers], dim_customer[customer_type] = "Repeat") + 0, "#,0") & " repeat customers"
+
+		measure 'Spend note' = VAR spend = CALCULATE([Spend per customer], dim_customer[customer_type] = "Repeat") RETURN IF(ISBLANK(spend), "No repeat customers", "Repeat customers: R$ " & FORMAT(spend, "#,0"))
+
+		measure 'Sellers note' = FORMAT(COUNTROWS(FILTER(VALUES(dim_seller[seller_id]), [Sales] > 0)), "#,0") & " active sellers"
+
+		measure 'Delivery days note' = "Average: " & FORMAT(CALCULATE(AVERAGE(fact_order[delivery_days]), fact_order[is_delivered] = 1), "0.0") & " days"
+
+		measure 'Promised note' = VAR gap = [Promised days] - [Median delivery days] RETURN "About " & FORMAT(ABS(gap), "0") & IF(gap < 0, " days shorter than typical", " days longer than typical")
+
+		measure 'Delivered note' = FORMAT(DIVIDE([Delivered orders], [Order count]), "0.0%") & " of all orders"
+
+		measure 'Low review note' = IF(ISBLANK(CALCULATE(COUNTROWS(fact_order), fact_order[is_late] = 1)), "No late orders", FORMAT(CALCULATE([Low review rate], fact_order[is_late] = 1), "0%") & " when the order is late")
+
+		measure 'Reviews note' = FORMAT(DIVIDE([Reviews], [Orders]), "0%") & " of orders have a review"
+
+		measure 'Sales insight' = VAR months = FILTER(ADDCOLUMNS(VALUES(dim_date[month_name]), "@v", [Sales]), NOT ISBLANK([@v])) VAR best = TOPN(1, months, [@v]) RETURN "Highest month: " & MAXX(best, dim_date[month_name]) & " (" & FORMAT(MAXX(best, [@v]), "\R$ #,0") & ")"
+
+		measure 'Orders insight' = VAR months = FILTER(ADDCOLUMNS(VALUES(dim_date[month_name]), "@v", [Orders]), NOT ISBLANK([@v])) VAR best = TOPN(1, months, [@v]) RETURN "Busiest month: " & MAXX(best, dim_date[month_name]) & " (" & FORMAT(MAXX(best, [@v]), "#,0") & ")"
+
+		measure 'Late month insight' = VAR months = FILTER(ADDCOLUMNS(VALUES(dim_date[month_name]), "@v", [Late rate]), NOT ISBLANK([@v])) VAR best = TOPN(1, months, [@v]) RETURN "Worst month: " & MAXX(best, dim_date[month_name]) & " (" & FORMAT(MAXX(best, [@v]), "0.0%") & ")"
+
+		measure 'Status insight' = FORMAT(DIVIDE(CALCULATE([Order count], fact_order[status] = "Delivered"), [Order count]), "0.0%") & " of orders were delivered"
+
+		measure 'Category insight' = VAR items = ADDCOLUMNS(VALUES(dim_product[category]), "@v", [Sales]) VAR best = TOPN(1, items, [@v]) RETURN MAXX(best, dim_product[category]) & " makes " & FORMAT(DIVIDE(MAXX(best, [@v]), CALCULATE([Sales], REMOVEFILTERS(dim_product[category]))), "0%") & " of sales"
+
+		measure 'State insight' = VAR items = ADDCOLUMNS(VALUES(fact_order[state]), "@v", [Sales]) VAR best = TOPN(1, items, [@v]) RETURN MAXX(best, fact_order[state]) & " makes " & FORMAT(DIVIDE(MAXX(best, [@v]), CALCULATE([Sales], REMOVEFILTERS(fact_order[state]))), "0%") & " of sales"
+
+		measure 'City insight' = VAR items = ADDCOLUMNS(VALUES(fact_order[place]), "@v", [Sales]) VAR best = TOPN(1, items, [@v]) RETURN MAXX(best, fact_order[place]) & " makes " & FORMAT(DIVIDE(MAXX(best, [@v]), CALCULATE([Sales], REMOVEFILTERS(fact_order[place]))), "0%") & " of sales"
+
+		measure 'State customers insight' = VAR items = ADDCOLUMNS(VALUES(fact_order[state]), "@v", [Customers]) VAR best = TOPN(1, items, [@v]) RETURN MAXX(best, fact_order[state]) & " has " & FORMAT(DIVIDE(MAXX(best, [@v]), CALCULATE([Customers], REMOVEFILTERS(fact_order[state]))), "0%") & " of customers"
+
+		measure 'Sellers insight' = "The top 20% of sellers make " & FORMAT(CALCULATE([Top 20% sellers share], REMOVEFILTERS(dim_seller)), "0%") & " of sales"
+
+		measure 'Repeat insight' = VAR r = CALCULATE([Average order value], dim_customer[customer_type] = "Repeat") VAR o = CALCULATE([Average order value], dim_customer[customer_type] = "One-time") RETURN IF(ISBLANK(r) || ISBLANK(o), "Only one type of customer in this selection", "Average order: R$ " & FORMAT(r, "#,0") & " for repeat customers, R$ " & FORMAT(o, "#,0") & " for one-time")
+
+		measure 'Carrier insight' = IF(ISBLANK(CALCULATE(COUNTROWS(fact_order), fact_order[is_late] = 1)), "No late orders", "Carrier time: " & FORMAT(CALCULATE([Carrier days], fact_order[is_late] = 1), "0") & " days when late, " & FORMAT(CALCULATE([Carrier days], fact_order[is_late] = 0), "0") & " when on time")
+
+		measure 'Above average insight' = "Orange = above the overall rate of " & FORMAT([Overall late rate], "0.0%")
+
+		measure 'Seller handover insight' = IF(ISBLANK(CALCULATE(COUNTROWS(fact_order), fact_order[is_late] = 1)), "No late orders", FORMAT(1 - CALCULATE(AVERAGE(fact_order[seller_shipped_late]), fact_order[is_late] = 1), "0%") & " were shipped on time by the seller")
+
+		measure 'Score insight' = "Average: " & FORMAT([Average review], "0.0") & " out of 5"
+
+		measure 'Delay insight' = IF(ISBLANK(CALCULATE(COUNTROWS(fact_order), fact_order[is_late] = 1)), "No late orders", "Late: " & FORMAT(CALCULATE([Average review], fact_order[is_late] = 1, fact_order[is_delivered] = 1), "0.0") & " stars. On time: " & FORMAT(CALCULATE([Average review], fact_order[is_late] = 0, fact_order[is_delivered] = 1), "0.0"))
+
+		measure 'Late colour' = IF([Late rate] > [Overall late rate], "#f47230", "#257de0")
+
+		measure 'Review colour' = IF([Delivered review (100+ orders)] < [Overall delivered review], "#f47230", "#257de0")
+
+		measure 'Delay colour' = IF(SELECTEDVALUE(fact_order[delay_group]) = "1. On time", "#257de0", "#f47230")
+
+		measure 'Low rating order' = IF(NOT ISBLANK([Delivered review (100+ orders)]), 10 - [Delivered review (100+ orders)])
+
+		measure 'Low order value order' = IF([Orders] >= 100, 1000000 - [Average order value])
+
+		measure 'Overall late rate' = CALCULATE([Late rate], REMOVEFILTERS(fact_order[state]), REMOVEFILTERS(dim_product), REMOVEFILTERS(dim_seller))
+
+		measure 'Overall delivered review' = CALCULATE([Average review], fact_order[is_delivered] = 1, REMOVEFILTERS(fact_order[state]), REMOVEFILTERS(dim_product), REMOVEFILTERS(dim_seller))
+
+		measure 'Review average insight' = "Orange = below the overall average of " & FORMAT([Overall delivered review], "0.00")
+
+		measure 'Low review colour' = IF([On-time low review rate] > CALCULATE([On-time low review rate], REMOVEFILTERS(fact_order[seller_group]), REMOVEFILTERS(fact_order[item_group])), "#f47230", "#257de0")
+
+		column place = fact_order[city] & ", " & fact_order[state]
+			dataType: string
+			summarizeBy: none
+
+		column seller_group = IF(fact_order[seller_count] > 1, "More than one seller", "One seller")
+			dataType: string
+			summarizeBy: none
+
+		column item_group = SWITCH(TRUE(), fact_order[item_count] >= 3, "3 or more items", fact_order[item_count] = 2, "2 items", "1 item")
+			dataType: string
+			summarizeBy: none
