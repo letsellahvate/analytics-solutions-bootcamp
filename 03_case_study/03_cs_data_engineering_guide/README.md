@@ -6,7 +6,7 @@ This project takes raw sales files from Wide World Importers (WWI), a fictional 
 
 - **Results:** [answers to the 10 business questions](results/business_questions.md)
 - **Evidence:** [logs of a full run and a rerun](#evidence)
-- **Solution questions:** to be added
+- **Solution questions:** [my answers](docs/solution_questions.md)
 
 ## How it works
 
