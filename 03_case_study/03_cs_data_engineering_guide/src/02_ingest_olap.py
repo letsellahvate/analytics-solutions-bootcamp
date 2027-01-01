@@ -1,58 +1,84 @@
 """ Run from root python src/02_ingest_olap.py
+
+Loads the warehouse, asb_olap.duckdb, from asb_oltp.duckdb.
+
+The warehouse is kept between runs so that SCD Type 2 history survives. Each script in
+src/sql/olap should create its table only if it does not exist, then add or update rows.
+In those scripts, read source tables as asb_oltp.<schema>.<table>.
 """
 
+import re
 import duckdb
 from pathlib import Path
-from tqdm import tqdm
 
 ###############################################################
 # 01 - LOADING ENVIRONMENT AND CONSTANT VARIABLES
 ###############################################################
-CSV_FILE_PATH = "data"
 SQL_FILE_PATH = "src/sql/olap"
 DUCKDB_OLTP_CONNECTION = "asb_oltp.duckdb"
 DUCKDB_OLAP_CONNECTION = "asb_olap.duckdb"
 
+# Dimensions come before facts, because facts look up the dimension keys
+LOAD_ORDER = [
+    "dim_date"
+    ,"dim_city"
+    ,"dim_customer"
+    ,"dim_employee"
+    ,"dim_stock_item"
+    ,"bridge_stock_item_group"
+    ,"fact_order"
+    ,"fact_sale"
+]
+
+# Statements that would wipe the history kept in the warehouse
+WIPES_TABLE = re.compile(r"\b(CREATE\s+OR\s+REPLACE\s+TABLE|DROP\s+TABLE|TRUNCATE)\b", re.IGNORECASE)
+
 ###############################################################
 # 02 - DEFINING HELPER FUNCTIONS
 ###############################################################
-def get_all_files(file_path: str, file_pattern: str):
-    return list(Path(file_path).glob(file_pattern))
+def read_sql(name: str) -> str:
+    """Return the script without its -- comments."""
+    sql = Path(f"{SQL_FILE_PATH}/{name}.sql").read_text(encoding="utf-8")
+    return re.sub(r"--[^\n]*", "", sql).strip()
 
-def get_duckdb_conn(dbname: str = "asb_oltp.duckdb") -> duckdb.DuckDBPyConnection:
-    """Return DuckDB generic connection. We will use this for all ingestion processes.
-    """
-    return duckdb.connect(dbname)
+def check_extract_date(conn: duckdb.DuckDBPyConnection):
+    """Refuse an extract older than the last one loaded, as it would corrupt the history."""
+    conn.execute("CREATE TABLE IF NOT EXISTS load_history (extract_date DATE NOT NULL, loaded_at TIMESTAMP NOT NULL);")
+    extract_date = conn.execute("SELECT MAX(extract_date) FROM asb_oltp.etl.load_log").fetchone()[0]
+    last_date = conn.execute("SELECT MAX(extract_date) FROM load_history").fetchone()[0]
+    if last_date and extract_date < last_date:
+        raise ValueError(f"This extract is dated {extract_date}, but the warehouse already has {last_date}.")
+    conn.execute("INSERT INTO load_history VALUES (?, CURRENT_LOCALTIMESTAMP())", [extract_date])
+    print(f"Extract date: {extract_date}")
 
-def run_sql(conn: duckdb.DuckDBPyConnection, sql: str, run_alias: int = 0,
-            text_to_replace: str = None, text_replacement: str = None): 
-    """Run SQL scripts in DuckDB"""
-    conn.sql(sql)
+def load_table(conn: duckdb.DuckDBPyConnection, name: str):
+    """Run one script as a single transaction, so a failure leaves the table unchanged."""
+    sql = read_sql(name)
+    if not sql:
+        print(f"{name}: skipped, no SQL written yet")
+        return
 
-    # Run the same script on attached database via alias
-    if all(t is not None for t in (text_to_replace, text_replacement)):
-        if run_alias==1:
-            sql_new = sql.replace(text_to_replace, f"{text_replacement}")
-            conn.sql(sql_new)
+    if WIPES_TABLE.search(sql):
+        raise ValueError(f"{name}.sql would wipe its table. Use CREATE TABLE IF NOT EXISTS instead.")
+
+    conn.execute("BEGIN;")
+    try:
+        conn.execute(sql)
+        conn.execute("COMMIT;")
+    except Exception as e:
+        conn.execute("ROLLBACK;")
+        raise Exception(f"Error in SQL execution {name}.sql: {e}") from e
+
+    rows = conn.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0]
+    print(f"{name}: {rows:,} rows")
 
 if __name__=="__main__":
+    if not Path(DUCKDB_OLTP_CONNECTION).exists():
+        raise FileNotFoundError(f"{DUCKDB_OLTP_CONNECTION} not found. Run src/01_ingest_csv.py first.")
 
-    # Get generic DuckDB connection to be used for all databases processes
-    duckdb_conn = get_duckdb_conn(DUCKDB_OLTP_CONNECTION)
-    # run_sql(duckdb_conn_oltp, "DETACH asb_olap;")
-    run_sql(duckdb_conn, "ATTACH 'asb_olap.duckdb' AS asb_olap;")
-
-    # Read all SQL files for Wide World Importers ingestion
-    print("Creating tables for Wide World Importers OLAP tables...")
-    sql_files = get_all_files(SQL_FILE_PATH, "*.sql")
-    for sql_file in tqdm(sql_files):
-
-        try:
-            with open(sql_file) as f:
-                sql = f.read().format(folder_path=CSV_FILE_PATH)
-                sql = sql.replace("CREATE OR REPLACE TABLE ", "CREATE OR REPLACE TABLE asb_olap.")
-
-            # Create tables on DuckDB generic connection
-            run_sql(duckdb_conn, sql)
-        except Exception as e:
-            raise Exception(f"Error in SQL execution {sql_file.name}: {e}")
+    print("Loading Wide World Importers OLAP tables...")
+    with duckdb.connect(DUCKDB_OLAP_CONNECTION) as conn:
+        conn.execute(f"ATTACH '{DUCKDB_OLTP_CONNECTION}' AS asb_oltp (READ_ONLY);")
+        check_extract_date(conn)
+        for name in LOAD_ORDER:
+            load_table(conn, name)

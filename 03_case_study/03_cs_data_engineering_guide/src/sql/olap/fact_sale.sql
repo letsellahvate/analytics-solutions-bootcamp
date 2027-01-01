@@ -1,3 +1,2 @@
--- Enter your solution here as 
-CREATE OR REPLACE TABLE fact_sale AS 
-SELECT 1
+-- Enter your solution here. Use CREATE TABLE IF NOT EXISTS fact_sale (...), then INSERT.
+-- Read source tables as asb_oltp.<schema>.<table>, e.g. asb_oltp.application.cities
