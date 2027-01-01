@@ -166,6 +166,7 @@ if __name__=="__main__":
     args = parser.parse_args()
 
     check_files(args.folder)
+    print(f"All {len(LOAD_ORDER)} CSV files found in {args.folder}.")
 
     # Clear anything left over from an earlier failed run
     Path(DUCKDB_OLTP_BUILD).unlink(missing_ok=True)

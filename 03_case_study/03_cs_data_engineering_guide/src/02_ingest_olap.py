@@ -7,6 +7,7 @@ src/sql/olap should create its table only if it does not exist, then add or upda
 In those scripts, read source tables as asb_oltp.<schema>.<table>.
 """
 
+import argparse
 import re
 import duckdb
 from pathlib import Path
@@ -73,11 +74,15 @@ def load_table(conn: duckdb.DuckDBPyConnection, name: str):
     print(f"{name}: {rows:,} rows")
 
 if __name__=="__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--warehouse", default=DUCKDB_OLAP_CONNECTION)
+    args = parser.parse_args()
+
     if not Path(DUCKDB_OLTP_CONNECTION).exists():
         raise FileNotFoundError(f"{DUCKDB_OLTP_CONNECTION} not found. Run src/01_ingest_csv.py first.")
 
     print("Loading Wide World Importers OLAP tables...")
-    with duckdb.connect(DUCKDB_OLAP_CONNECTION) as conn:
+    with duckdb.connect(args.warehouse) as conn:
         conn.execute(f"ATTACH '{DUCKDB_OLTP_CONNECTION}' AS asb_oltp (READ_ONLY);")
         check_extract_date(conn)
         for name in LOAD_ORDER:
