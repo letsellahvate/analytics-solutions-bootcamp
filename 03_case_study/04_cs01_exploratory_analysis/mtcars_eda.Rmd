@@ -1,0 +1,490 @@
+---
+title: "What drives fuel efficiency? Exploring 32 cars from 1973–74"
+author: "Ellah Benerado"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    theme: cosmo
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE,
+                      fig.width = 7, fig.height = 4.3, dpi = 150)
+
+library(tidyverse)
+library(ggrepel)
+
+blue <- "#257de0"
+three_colours <- c("#257de0", "#f47230", "#00b894")
+
+theme_set(
+  theme_minimal(base_size = 12) +
+    theme(panel.grid.minor = element_blank(), legend.position = "top",
+          plot.title = element_text(face = "bold"))
+)
+```
+
+# 1. Data overview and preparation
+
+## Load the data
+
+`mtcars` has 32 cars and 11 columns. It comes from the 1974 *Motor Trend* US magazine.
+
+```{r load}
+data(mtcars)
+glimpse(mtcars)
+```
+
+## Check the data
+
+```{r checks}
+sum(is.na(mtcars))
+sum(duplicated(mtcars))
+summary(mtcars)
+```
+
+There are no missing values or duplicate rows, and no impossible values like zero weight.
+
+The help page (`?mtcars`) lists a few odd cases:
+
+- The Mazda's rotary engine is coded as a straight six-cylinder.
+- The Porsche's flat engine is coded as V-shaped.
+- The Mercedes 240D is a diesel, while the data has no fuel type column.
+
+I kept these cars, since 32 is already a small number.
+
+## Prepare the data
+
+I moved the car names into a column, labelled the coded columns, and added brand and origin.
+
+```{r prepare}
+cars <- mtcars |>
+  rownames_to_column("model") |>
+  mutate(
+    cyl = factor(cyl),
+    vs = factor(vs, levels = c(0, 1), labels = c("V-shaped", "Straight")),
+    am = factor(am, levels = c(0, 1), labels = c("Automatic", "Manual")),
+    brand = word(model, 1),
+    brand = recode(brand,
+                   "Hornet" = "AMC", "Valiant" = "Plymouth", "Duster" = "Plymouth",
+                   "Camaro" = "Chevrolet", "Merc" = "Mercedes"),
+    origin = case_when(
+      brand %in% c("AMC", "Cadillac", "Chevrolet", "Chrysler", "Dodge", "Ford",
+                   "Lincoln", "Plymouth", "Pontiac") ~ "US",
+      brand %in% c("Datsun", "Honda", "Mazda", "Toyota") ~ "Japan",
+      brand %in% c("Ferrari", "Fiat", "Lotus", "Maserati", "Mercedes",
+                   "Porsche", "Volvo") ~ "Europe"
+    )
+  )
+
+sum(is.na(cars$origin))
+```
+
+**My assumptions:**
+
+- The brand is the first word of the name. I fixed the names that start with a model, like Camaro (Chevrolet).
+- "Merc" means Mercedes.
+- Origin is where the brand is from, not where the car was built. The Ford Pantera L was built in Italy, but I counted it as US because of the Ford name.
+
+# 2. Exploratory analysis
+
+## Fuel efficiency
+
+### Q1. What does the distribution of `mpg` look like? What is a typical car?
+
+```{r q1}
+cars |>
+  summarise(mean = mean(mpg), median = median(mpg), sd = sd(mpg),
+            min = min(mpg), max = max(mpg),
+            q1 = quantile(mpg, 0.25), q3 = quantile(mpg, 0.75))
+
+ggplot(cars, aes(mpg)) +
+  geom_histogram(binwidth = 2.5, boundary = 10, fill = blue, colour = "white") +
+  geom_vline(xintercept = median(cars$mpg), linetype = "dashed") +
+  annotate("text", x = 19.6, y = 7.6, label = "Median 19.2", hjust = 0) +
+  labs(title = "Most cars get between 15 and 23 mpg",
+       x = "Miles per gallon", y = "Number of cars")
+```
+
+A typical car gets about 19 mpg. I used the median because a few very efficient cars pull the mean up to 20.1. Half of the cars are between 15.4 and 22.8 mpg.
+
+### Q2. Which vehicles are unusually efficient or inefficient, and what do they have in common?
+
+```{r q2}
+cars |> slice_max(mpg, n = 4) |> select(model, mpg, cyl, hp, wt)
+cars |> slice_min(mpg, n = 4) |> select(model, mpg, cyl, hp, wt)
+
+boxplot.stats(cars$mpg)$out
+```
+
+- **Most efficient:** Toyota Corolla, Fiat 128, Honda Civic and Lotus Europa. All are light and have 4 cylinders.
+- **Least efficient:** Cadillac Fleetwood, Lincoln Continental, Camaro Z28 and Duster 360. All are heavier than average and have 8 cylinders.
+
+The boxplot rule finds no outliers, so these are just the two ends of the range.
+
+### Q3. How is `mpg` related to weight, horsepower and displacement?
+
+```{r q3}
+cars |> summarise(weight = cor(mpg, wt), displacement = cor(mpg, disp),
+                  horsepower = cor(mpg, hp))
+
+cars |>
+  select(mpg, `Weight (1,000 lbs)` = wt, `Displacement (cu. in.)` = disp,
+         Horsepower = hp) |>
+  pivot_longer(-mpg) |>
+  ggplot(aes(value, mpg)) +
+  geom_point(colour = blue, size = 2) +
+  geom_smooth(method = "loess", se = FALSE, colour = "grey40", linewidth = 0.7) +
+  facet_wrap(~name, scales = "free_x") +
+  labs(title = "Efficiency drops as cars get heavier and more powerful",
+       x = NULL, y = "Miles per gallon")
+```
+
+All three go down as mpg goes up. Weight is the strongest (-0.87), then displacement (-0.85) and horsepower (-0.78). The first two are almost the same, so I wouldn't say weight clearly wins.
+
+### Q4. Which vehicles have surprising efficiency for their size or power?
+
+I predicted each car's mpg from its weight and horsepower, then looked at who was far from the prediction.
+
+```{r q4}
+mpg_model <- lm(mpg ~ wt + hp, data = cars)
+summary(mpg_model)
+
+cars <- cars |>
+  mutate(expected = fitted(mpg_model), difference = mpg - expected)
+
+cars |>
+  slice_max(abs(difference), n = 5) |>
+  select(model, mpg, expected, difference)
+```
+
+The Toyota Corolla, Fiat 128 and Chrysler Imperial get more than 5 mpg above what I expected. The Corolla and Fiat are worth studying. The Chrysler still only gets 14.7 mpg, so it's just less bad than its weight suggests.
+
+## Performance and design
+
+### Q5. Which vehicles are the most powerful and the quickest? Are they the same?
+
+`qsec` is the time to finish a quarter mile, so lower is quicker.
+
+```{r q5}
+cars |> slice_max(hp, n = 5) |> select(model, hp, qsec, wt)
+cars |> slice_min(qsec, n = 5) |> select(model, hp, qsec, wt)
+```
+
+Mostly yes. Four cars are in both top fives: Maserati Bora, Ford Pantera L, Camaro Z28 and Duster 360. The Chrysler Imperial has a lot of power but is too heavy to be quick. The Ferrari Dino has less power but is light, so it is quick.
+
+### Q6. How strong is the trade-off between performance and efficiency?
+
+```{r q6}
+cor.test(cars$mpg, cars$hp)
+cor.test(cars$mpg, cars$qsec)
+
+both <- cars |> filter(mpg > median(mpg), qsec < median(qsec))
+
+ggplot(cars, aes(qsec, mpg)) +
+  geom_hline(yintercept = median(cars$mpg), colour = "grey75") +
+  geom_vline(xintercept = median(cars$qsec), colour = "grey75") +
+  geom_point(colour = "grey60", size = 2) +
+  geom_point(data = both, colour = blue, size = 3) +
+  geom_text_repel(data = both, aes(label = model), size = 3.3, seed = 1) +
+  labs(title = "Five cars are both quicker and more efficient than the median",
+       x = "Quarter-mile time in seconds (lower is quicker)", y = "Miles per gallon")
+```
+
+The trade-off is strong for power (-0.78) but weaker for speed (0.42). It is possible to have both: the Lotus Europa gets 30.4 mpg and is still quicker than most cars. It is also the lightest car here.
+
+### Q7. Which vehicles appear to be underperforming?
+
+I call a car underperforming if its mpg is well below what its weight and horsepower predict. This is fairer than comparing raw mpg, because big cars will always use more fuel.
+
+```{r q7}
+cars |>
+  slice_min(difference, n = 5) |>
+  select(model, mpg, expected, difference)
+```
+
+The AMC Javelin (-3.9), Dodge Challenger (-3.3) and Toyota Corona (-3.1) are the lowest. The model is usually off by about 2.6 mpg, so these are cars to check, not proof of a bad design.
+
+### Q8. Which vehicles have unusual combinations of specifications?
+
+Mahalanobis distance shows how unusual a car is when all its specs are looked at together.
+
+```{r q8}
+specs <- cars |> select(mpg, disp, hp, wt, qsec)
+
+cars |>
+  mutate(distance = mahalanobis(specs, colMeans(specs), cov(specs))) |>
+  slice_max(distance, n = 4) |>
+  select(model, distance, mpg, hp, wt, qsec)
+
+qchisq(0.975, df = 5)
+```
+
+Two cars pass the usual cut-off of 12.8:
+
+- **Maserati Bora:** by far the most power (335 hp), but only slightly above average weight.
+- **Merc 230:** the slowest quarter mile (22.9 seconds), even though other cars have less power. This could be a real result or a typing error.
+
+## Vehicle segments
+
+### Q9. How do vehicles differ across cylinder groups?
+
+```{r q9}
+cars |>
+  group_by(cyl) |>
+  summarise(cars = n(), mpg_mean = mean(mpg), mpg_sd = sd(mpg),
+            hp = mean(hp), wt = mean(wt), qsec = mean(qsec))
+
+kruskal.test(mpg ~ cyl, data = cars)
+pairwise.wilcox.test(cars$mpg, cars$cyl, exact = FALSE)
+
+ggplot(cars, aes(cyl, mpg)) +
+  geom_boxplot(width = 0.5, colour = "grey50", outlier.shape = NA) +
+  geom_jitter(width = 0.08, height = 0, colour = blue, size = 2) +
+  labs(title = "Fewer cylinders, better efficiency",
+       x = "Cylinders", y = "Miles per gallon")
+```
+
+4-cylinder cars average 26.7 mpg, 6-cylinder 19.7 and 8-cylinder 15.1. I used the Kruskal-Wallis test because the groups are small and their spreads are different. All the mpg differences are statistically significant.
+
+They matter in practice too. A 4-cylinder car goes about 11 miles further per gallon than an 8-cylinder. But 8-cylinder cars are also much heavier, so it's not only the cylinders.
+
+### Q10. Do manual and automatic vehicles differ in efficiency? Do other factors explain it?
+
+```{r q10}
+cars |>
+  group_by(am) |>
+  summarise(cars = n(), mpg = mean(mpg), wt = mean(wt), hp = mean(hp))
+
+t.test(mpg ~ am, data = cars)
+
+model_am <- lm(mpg ~ am + wt + hp, data = cars)
+summary(model_am)$coefficients
+confint(model_am)
+```
+
+Manual cars get 7.2 mpg more on average, and that is significant. But they are also much lighter. Once I account for weight and horsepower, the gap drops to 2.1 mpg and is no longer significant (p = 0.14). So most of the difference comes from other factors, mainly weight.
+
+### Q11. How do V-shaped and straight engines differ?
+
+```{r q11}
+cars |>
+  group_by(vs) |>
+  summarise(cars = n(), mpg = mean(mpg), hp = mean(hp),
+            qsec = mean(qsec), wt = mean(wt))
+
+t.test(mpg ~ vs, data = cars)
+table(cars$vs, cars$cyl)
+```
+
+Straight engines are more efficient (24.6 vs 16.6 mpg). V-shaped engines have about twice the power and are quicker. But all the 8-cylinder cars are V-shaped, and almost all the 4-cylinder cars are straight, so I can't separate engine shape from engine size.
+
+### Q12. Are there identifiable groups of vehicles?
+
+I scaled the specs so they count equally, then grouped similar cars with hierarchical clustering. PCA lets me draw the result in two dimensions.
+
+```{r q12}
+scaled <- scale(mtcars[, c("mpg", "disp", "hp", "drat", "wt", "qsec")])
+tree <- hclust(dist(scaled), method = "ward.D2")
+
+# Higher silhouette = clearer groups
+sapply(2:5, function(k) {
+  mean(cluster::silhouette(cutree(tree, k), dist(scaled))[, 3])
+})
+
+cars <- cars |>
+  mutate(group = factor(cutree(tree, 2), labels = c("Light and efficient", "Heavy and powerful")))
+
+cars |>
+  group_by(group) |>
+  summarise(cars = n(), mpg = mean(mpg), hp = mean(hp), wt = mean(wt), qsec = mean(qsec))
+
+pca <- prcomp(scaled)
+summary(pca)
+
+cars |>
+  mutate(pc1 = pca$x[, 1], pc2 = pca$x[, 2]) |>
+  ggplot(aes(pc1, pc2, colour = group, shape = group)) +
+  geom_point(size = 2.5) +
+  geom_text_repel(aes(label = model), size = 2.7, colour = "grey30",
+                  seed = 1, max.overlaps = 12, show.legend = FALSE) +
+  scale_colour_manual(values = three_colours) +
+  labs(title = "The cars split into two groups",
+       x = "PC1 (70% of the variation)", y = "PC2 (19%)",
+       colour = NULL, shape = NULL)
+```
+
+Two groups fit best, with 16 cars each:
+
+- **Light and efficient:** 24.5 mpg, 97 hp
+- **Heavy and powerful:** 15.7 mpg, 197 hp
+
+The silhouette score is 0.43, so the groups are real but not perfectly separate.
+
+## Manufacturer and origin
+
+### Q13. Which brands and regions are represented, and how evenly?
+
+```{r q13}
+cars |> count(origin, sort = TRUE)
+cars |> count(brand, sort = TRUE)
+```
+
+Not evenly. Europe has 14 cars, the US 12 and Japan only 6. Mercedes alone has 7 cars, which is half of Europe. Most brands have just one.
+
+### Q14. How do specifications differ across regions?
+
+```{r q14}
+cars |>
+  group_by(origin) |>
+  summarise(cars = n(), mpg = mean(mpg), hp = mean(hp), wt = mean(wt), disp = mean(disp))
+
+kruskal.test(mpg ~ origin, data = cars)
+
+ggplot(cars, aes(wt, mpg, colour = origin, shape = origin)) +
+  geom_point(size = 2.8) +
+  scale_colour_manual(values = three_colours) +
+  labs(title = "US cars are heavier and use more fuel",
+       x = "Weight (1,000 lbs)", y = "Miles per gallon", colour = NULL, shape = NULL)
+```
+
+US cars are the heaviest and most powerful, and have the lowest mpg (15.6). Japanese cars are the lightest and have the highest (25.1). Europe is in the middle (21.8) but very mixed, from the small Fiats to the Maserati.
+
+### Q15. Which regions or brands look strong or weak for a fuel-conscious market?
+
+```{r q15}
+cars |>
+  group_by(origin) |>
+  summarise(share_above_median = mean(mpg > median(cars$mpg)),
+            mpg = mean(mpg), difference = mean(difference))
+
+cars |>
+  group_by(brand) |>
+  summarise(cars = n(), mpg = mean(mpg), difference = mean(difference)) |>
+  filter(cars > 1) |>
+  arrange(desc(mpg))
+```
+
+- **Strong:** Japan as a region. Fiat (about 30 mpg) and Toyota (about 28 mpg) as brands.
+- **Weak:** the US as a region.
+
+But after accounting for weight and power, all three regions are within 0.5 mpg of what I expected. So Japan looks strong mainly because its cars here are light and less powerful. Fiat and Toyota have only two cars each, so this is a hint and not proof.
+
+## Data issues and limitations
+
+### Q16. How are the categorical attributes encoded, and how should they be treated?
+
+```{r q16}
+sapply(mtcars[, c("cyl", "vs", "am", "gear", "carb")], table)
+```
+
+They are all stored as numbers.
+
+- **`vs` and `am`:** just 0/1 codes, so I made them labelled factors.
+- **`cyl`:** only three values, so I treat it as a category.
+- **`gear` and `carb`:** counts. They can be ordered categories, but some `carb` values have only one car, so they can't be compared properly.
+
+### Q17. How strongly are the design variables correlated with each other?
+
+```{r q17}
+mtcars |> select(wt, disp, hp, cyl, drat, qsec) |> cor() |> round(2)
+
+car::vif(lm(mpg ~ ., data = mtcars))
+car::vif(mpg_model)
+```
+
+Very strongly. Weight and displacement have a correlation of 0.89, and displacement and cylinders 0.90. Big cars have big engines.
+
+This means I can't say how much each one affects mpg on its own. With all the variables in one model, the VIF goes up to 21.6 (above 5 to 10 is a problem). With only weight and horsepower it is 1.8, which is why I used that model.
+
+### Q18. What limitations could affect management's interpretation?
+
+```{r q18}
+# Cars with the most influence on the model
+cars |>
+  mutate(cooks = cooks.distance(mpg_model)) |>
+  slice_max(cooks, n = 4) |>
+  select(model, cooks)
+
+# Weight effect when each car is left out, one at a time
+weight_effect <- sapply(1:nrow(cars), function(i) {
+  coef(lm(mpg ~ wt + hp, data = cars[-i, ]))["wt"]
+})
+range(weight_effect)
+
+shapiro.test(residuals(mpg_model))
+```
+
+- **Small sample:** only 32 cars, and most brands have one.
+- **Old data:** these are 1973–74 cars. There are no hybrids, electric cars or modern engines.
+- **Not random:** a US magazine chose the cars, so they don't represent the whole market.
+- **US units:** mpg is in US gallons and weight is in 1,000 lbs.
+- **Influential cars:** the Chrysler Imperial affects the model the most. Still, leaving out any single car keeps the weight effect between `r round(min(weight_effect), 1)` and `r round(max(weight_effect), 1)` mpg per 1,000 lbs.
+- **Model fit:** the errors are not perfectly normal (p = 0.03), so the p-values are approximate.
+- **Not proof of cause:** these are relationships only. There is also no price or sales data.
+
+# 3. Key findings
+
+### Q19. Three most important findings
+
+1. **Lighter cars use less fuel.** Weight has the strongest link with mpg (-0.87). With the same horsepower, each extra 1,000 lbs goes with about 3.9 fewer mpg.
+2. **Smaller engines are much more efficient.** 4-cylinder cars average 26.7 mpg and 8-cylinder cars 15.1.
+3. **Region and transmission matter less than they look.** The 7.2 mpg gap between manual and automatic drops to 2.1 after accounting for weight and horsepower. The regions end up within 0.5 mpg of what is expected.
+
+# 4. Recommendations
+
+### Q20. Three recommended actions
+
+1. **Make weight reduction a main design goal.** *(Finding 1)* Lighter cars had better mpg even at the same horsepower.
+2. **Build the fuel-efficient line around light, 4-cylinder cars.** *(Finding 2)* Study the Corolla and Fiat 128 first, since both got over 5 mpg more than expected.
+3. **Compete on design, not on region or transmission.** *(Finding 3)* Don't expect a manual gearbox alone to fix fuel efficiency. Compare against cars of similar weight and power.
+
+These come from 1970s cars, so management should check them with current data before deciding.
+
+# 5. Additional exploration
+
+### Extra question 1. Is power-to-weight a better guide to speed than horsepower alone?
+
+This matters because the client could make a car quicker by making it lighter, not just by using a bigger engine.
+
+```{r extra1}
+cars <- cars |> mutate(power_to_weight = hp / wt)
+
+cars |> summarise(horsepower = cor(hp, qsec), power_to_weight = cor(power_to_weight, qsec))
+
+ggplot(cars, aes(power_to_weight, qsec)) +
+  geom_point(colour = blue, size = 2) +
+  geom_text_repel(data = filter(cars, model %in% c("Lotus Europa", "Maserati Bora", "Ford Pantera L", "Merc 230")),
+                  aes(label = model), size = 3.3, seed = 1) +
+  labs(title = "More power for each pound means a quicker car",
+       x = "Horsepower per 1,000 lbs", y = "Quarter-mile time (seconds)")
+```
+
+Yes, a bit better: -0.80 compared with -0.71 for horsepower alone. The Lotus Europa has only 113 hp, but it has the third-highest power-to-weight and gets 30.4 mpg. So a light car can be a good choice for a sporty model.
+
+### Extra question 2. How much fuel could a driver save if a typical car was 500 lbs lighter?
+
+I assumed a car that gets 19.2 mpg (the median), is driven 10,000 miles a year, and keeps the same horsepower.
+
+```{r extra2}
+miles <- 10000
+now <- median(cars$mpg)
+
+tibble(
+  estimate = c("Middle", "Low", "High"),
+  mpg_per_1000_lbs = c(coef(mpg_model)["wt"], rev(confint(mpg_model)["wt", ]))
+) |>
+  mutate(
+    new_mpg = now - mpg_per_1000_lbs * 0.5,
+    gallons_saved = miles / now - miles / new_mpg,
+    percent_saved = 100 * gallons_saved / (miles / now)
+  )
+```
+
+About 48 gallons a year, or 9%. The likely range is 33 to 62 gallons. This is only an estimate, because the data compares different cars and doesn't show one car before and after losing weight.
+
+---
+
+**AI use:** I used Claude (an AI assistant) to help with the code and draft the answers. I reviewed the report before submitting it.
