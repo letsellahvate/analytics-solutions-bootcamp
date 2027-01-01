@@ -1,10 +1,21 @@
 # Kaggle score evidence
 
-Not submitted yet. Fill this in after uploading `submission.csv`.
-
-- **Kaggle username:**
-- **Submission date:**
+- **Kaggle username:** ellahdbenerado
+- **Submission date:** 2 January 2027, 1:51 AM Manila time (1 January, 17:51 UTC)
 - **Submission description:** Random forest, 500 trees, mtry 35
-- **Public score:**
-- **Screenshot:** save as `evidence/kaggle_score.png` (must show the competition name, status and score)
+- **File:** `submission.csv`
+- **Status:** Complete
+- **Public score:** 0.74470
 - **Link:** https://www.kaggle.com/competitions/forest-cover-type-prediction/submissions
+
+## Record from the Kaggle command line tool
+
+```text
+ref  fileName        date                        description                        status                     publicScore  privateScore
+--------  --------------  --------------------------  ---------------------------------  -------------------------  -----------  ------------
+60828252  submission.csv  2027-01-01 17:51:56.653000  Random forest, 500 trees, mtry 35  SubmissionStatus.COMPLETE  0.74470      0.74470
+```
+
+## Screenshot
+
+To be added.

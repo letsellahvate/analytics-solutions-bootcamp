@@ -38,7 +38,7 @@ Checking every forest by foot is slow and expensive. I want to know if map measu
 
 The files go in the `data/` folder. They can be downloaded from [Kaggle](https://www.kaggle.com/competitions/forest-cover-type-prediction/data), or rebuilt with `get_data.R`.
 
-I used `get_data.R` for this run. Kaggle made its files from the public UCI Covertype data, so the script rebuilds them from there. The UCI file also has the answers for the test rows, so the script removes them. I never used them for training, tuning or scoring.
+I used `get_data.R` for this run. Kaggle made its files from the public UCI Covertype data, so the script rebuilds them from there. The UCI file also has the answers for the test rows, so the script removes them. I never used them for training, tuning or scoring. I later downloaded the real Kaggle files and they were exactly the same.
 
 ```{r load}
 cover_names <- c("Spruce/Fir", "Lodgepole Pine", "Ponderosa Pine",
@@ -684,9 +684,9 @@ sum(recall * share)
 
 The file passed all the checks.
 
-**My expected score is about 0.76, lower than the 0.87 I got locally.** The model predicts that 77% of the test land is Spruce/Fir or Lodgepole Pine, and those are its two weakest types. This is a rough guess, because it uses the model's own predictions for the test mix.
+**Before submitting, I expected a score of about 0.76, lower than the 0.87 I got locally.** The model predicts that 77% of the test land is Spruce/Fir or Lodgepole Pine, and those are its two weakest types. This is a rough guess, because it uses the model's own predictions for the test mix.
 
-**Kaggle public score:** not submitted yet.
+**Kaggle public score: 0.74470** (username `ellahdbenerado`, submitted 2 January 2027). This was my only submission, so I didn't tune the model using the leaderboard. The proof is in `evidence/`.
 
 # 11. Reflection
 
@@ -697,8 +697,8 @@ The file passed all the checks.
 5. **Most confused types?** Spruce/Fir with Lodgepole Pine, then Douglas-fir with Ponderosa Pine.
 6. **Why might they be confused?** They grow at similar elevations and on some of the same soils.
 7. **Compared with the baseline?** 86.9% against 14.3%, so about six times better.
-8. **Kaggle compared with local?** I don't have the Kaggle score yet. I expect about 0.76 against 0.87.
-9. **What could explain a gap?** The training data is balanced but the test data isn't. It has much more of the two types my model finds hardest.
+8. **Kaggle compared with local?** Kaggle is lower: 74.5% against 86.9%, a gap of about 12 points. I expected a drop, but my guess of 76% was still a bit high.
+9. **What could explain a gap?** The training data is balanced but the test data isn't. It seems to have much more of the two types my model finds hardest. The random split may also have made my local score too high.
 10. **What other data would help?** Exact coordinates, rainfall, temperature, satellite images and past fires.
 
 # 12. Limitations

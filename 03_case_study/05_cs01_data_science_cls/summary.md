@@ -18,7 +18,7 @@
 | Decision tree | 78.3% | 0.781 |
 | Baseline | 14.3% | 0.036 |
 
-**Kaggle public score:** not submitted yet. I expect about 0.76, because the test data has more of the two hardest types.
+**Kaggle public score:** 0.74470. It is lower than my local score, likely because the test data has more of the two hardest types.
 
 **Most important predictors:** elevation by far, then distance to roads, wilderness area, distance to water and soil type.
 
