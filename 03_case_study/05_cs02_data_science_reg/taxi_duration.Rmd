@@ -1,0 +1,890 @@
+---
+title: "How long will this taxi ride take? Predicting New York trip times"
+author: "Ellah Benerado"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    theme: cosmo
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE,
+                      fig.width = 7, fig.height = 4.3, dpi = 150)
+options(dplyr.summarise.inform = FALSE)
+
+library(tidyverse)
+library(data.table, exclude = c("between", "first", "last", "hour", "wday", "mday",
+                                "month", "year", "minute", "transpose"))
+library(lightgbm)    # boosted trees
+
+blue <- "#257de0"
+orange <- "#f47230"
+
+theme_set(
+  theme_minimal(base_size = 12) +
+    theme(panel.grid.minor = element_blank(), legend.position = "top",
+          plot.title = element_text(face = "bold"))
+)
+```
+
+# 1. Business problem
+
+A taxi company wants to tell passengers how long a ride will take before it starts. This also helps dispatchers plan which car to send. So I can only use what is known at pickup: the time, the pickup and drop-off points, the passenger count and the vendor.
+
+I assume the passenger says where they are going at the start. Without the drop-off point, this model can't be used.
+
+# 2. Understanding the data
+
+The files come from the [Kaggle competition page](https://www.kaggle.com/competitions/nyc-taxi-trip-duration/data) and go in the `data/` folder.
+
+```{r load}
+train <- as_tibble(fread("data/train.csv"))
+test <- as_tibble(fread("data/test.csv"))
+
+tibble(file = c("train", "test"),
+       rows = c(nrow(train), nrow(test)),
+       columns = c(ncol(train), ncol(test)),
+       repeated_ids = c(sum(duplicated(train$id)), sum(duplicated(test$id))),
+       first_pickup = c(min(train$pickup_datetime), min(test$pickup_datetime)),
+       last_pickup = c(max(train$pickup_datetime), max(test$pickup_datetime)))
+
+setdiff(names(train), names(test))
+sapply(train, \(x) class(x)[1])
+
+# Is trip_duration really in seconds?
+all(as.numeric(difftime(train$dropoff_datetime, train$pickup_datetime, units = "secs")) ==
+      train$trip_duration)
+```
+
+Each row is one taxi trip, and every `id` is unique. `trip_duration` is in seconds, because it matches drop-off time minus pickup time on every row.
+
+`dropoff_datetime` and `trip_duration` are not in the test file. They are only known after the trip, so I can't use them as predictors.
+
+Both files cover the same six months, January to June 2016. The Kaggle test trips are mixed in with the training trips, not after them.
+
+# 3. Data quality
+
+```{r distance}
+# Straight-line (Haversine) distance in km
+distance_km <- function(lon1, lat1, lon2, lat2) {
+  rad <- pi / 180
+  h <- sin((lat2 - lat1) * rad / 2)^2 +
+    cos(lat1 * rad) * cos(lat2 * rad) * sin((lon2 - lon1) * rad / 2)^2
+  2 * 6371 * asin(pmin(1, sqrt(h)))
+}
+
+in_new_york <- function(lon, lat) {
+  between(lon, -74.3, -73.6) & between(lat, 40.45, 41)
+}
+
+add_checks <- function(data) {
+  data |>
+    mutate(km = distance_km(pickup_longitude, pickup_latitude,
+                            dropoff_longitude, dropoff_latitude),
+           outside = !(in_new_york(pickup_longitude, pickup_latitude) &
+                         in_new_york(dropoff_longitude, dropoff_latitude)))
+}
+
+train <- train |>
+  add_checks() |>
+  mutate(kmh = km / (trip_duration / 3600))   # only for checking, never a predictor
+test <- add_checks(test)
+```
+
+```{r quality}
+checks <- function(data) {
+  tibble(
+    missing = sum(is.na(data)),
+    duplicate_rows = sum(duplicated(as.data.table(select(data, -id)))),
+    zero_distance = sum(data$km == 0),
+    outside_new_york = sum(data$outside),
+    no_passengers = sum(data$passenger_count == 0),
+    over_6_passengers = sum(data$passenger_count > 6)
+  )
+}
+bind_rows(train = checks(train), test = checks(test), .id = "file") |>
+  pivot_longer(-file, names_to = "check") |>
+  pivot_wider(names_from = file)
+
+# Checks that need the trip duration, so training data only
+train |>
+  summarise(zero_or_negative = sum(trip_duration <= 0),
+            under_10_seconds = sum(trip_duration < 10),
+            over_3_hours = sum(trip_duration > 3 * 3600),
+            over_20_hours = sum(trip_duration > 20 * 3600),
+            faster_than_100_kmh = sum(kmh > 100)) |>
+  pivot_longer(everything(), names_to = "check", values_to = "trips")
+
+train |> filter(trip_duration > 3 * 3600) |> count(vendor_id)
+train |> slice_max(trip_duration, n = 4) |>
+  transmute(id, days = trip_duration / 86400, km)
+```
+
+There are no missing values. The biggest problem is very long trips. About 2,100 trips last over 3 hours, and most of those are close to 24 hours. The longest is 41 days for a 20 km ride. Almost all are from vendor 2, so I think the meter was left on.
+
+**What I did with each issue:**
+
+| Issue | What I did | Why |
+|---|---|---|
+| Over 3 hours | Removed from training | Likely a meter left on |
+| Under 10 seconds | Removed from training | Too short to be a real ride |
+| Faster than 100 km/h | Removed from training | Not realistic in a city, so the time or location is wrong |
+| Outside the New York area | Removed from training | Likely a GPS error |
+| Zero distance | Kept | Could be a round trip, and the test data has them too |
+| 0 or more than 6 passengers | Kept | The driver types this in, and it hardly affects duration |
+| Duplicate rows (7) | Kept | They have different ids, and 7 rows change nothing |
+
+```{r clean}
+train <- train |>
+  mutate(bad = trip_duration > 3 * 3600 | trip_duration < 10 | kmh > 100 | outside) |>
+  arrange(pickup_datetime, id)
+
+train |> summarise(removed = sum(bad), share = mean(bad))
+```
+
+**I only removed these from training.** I kept them in the validation data, because the test data has the same errors and I can't remove them there. Removing them would make my score look better than it really is.
+
+### Q9. Are there coordinates outside a reasonable New York area?
+
+Yes, 629 training trips and 261 test trips. Some are as far away as California. That is less than 0.1% of the data.
+
+# 4. Exploratory analysis
+
+The charts and tables here use the clean trips, unless I say otherwise.
+
+```{r areas}
+# Approximate centres of well-known areas. Each point goes to its nearest one.
+areas <- tribble(
+  ~area,                 ~lon,     ~lat,
+  "Financial District",  -74.010,  40.707,
+  "SoHo / Tribeca",      -74.004,  40.721,
+  "Greenwich Village",   -74.000,  40.734,
+  "East Village",        -73.984,  40.727,
+  "Chelsea",             -74.000,  40.746,
+  "Gramercy",            -73.984,  40.738,
+  "Times Square",        -73.987,  40.758,
+  "Midtown East",        -73.973,  40.755,
+  "Upper West Side",     -73.976,  40.785,
+  "Upper East Side",     -73.957,  40.774,
+  "Harlem",              -73.946,  40.809,
+  "Washington Heights",  -73.938,  40.845,
+  "Bronx",               -73.890,  40.850,
+  "Long Island City",    -73.938,  40.748,
+  "Astoria",             -73.920,  40.768,
+  "Williamsburg",        -73.955,  40.714,
+  "Downtown Brooklyn",   -73.985,  40.692,
+  "South Brooklyn",      -73.975,  40.640,
+  "East Brooklyn",       -73.920,  40.680,
+  "Central Queens",      -73.850,  40.725,
+  "LaGuardia Airport",   -73.873,  40.774,
+  "JFK Airport",         -73.778,  40.641,
+  "Newark Airport",      -74.178,  40.690
+)
+
+nearest_area <- function(lon, lat) {
+  distances <- sapply(seq_len(nrow(areas)), \(i) {
+    ((lon - areas$lon[i]) * cospi(40.75 / 180))^2 + (lat - areas$lat[i])^2
+  })
+  max.col(-distances, ties.method = "first")
+}
+
+distance_bands <- function(km) {
+  cut(km, c(-Inf, 1, 2, 5, 10, Inf),
+      labels = c("Under 1 km", "1-2 km", "2-5 km", "5-10 km", "Over 10 km"))
+}
+
+explore <- train |>
+  filter(!bad) |>
+  mutate(minutes = trip_duration / 60,
+         hour = hour(pickup_datetime),
+         weekday = wday(pickup_datetime, label = TRUE, week_start = 1),
+         weekend = weekday %in% c("Sat", "Sun"),
+         month = month(pickup_datetime, label = TRUE),
+         from = areas$area[nearest_area(pickup_longitude, pickup_latitude)],
+         to = areas$area[nearest_area(dropoff_longitude, dropoff_latitude)],
+         band = distance_bands(km))
+```
+
+## Trip and demand patterns
+
+### Q1. How are trip durations distributed?
+
+```{r q1, fig.height=3.6}
+# All trips, including the ones I removed
+quantile(train$trip_duration / 60, c(0.01, 0.25, 0.5, 0.75, 0.95, 0.99, 1)) |> round(1)
+
+bind_rows(
+  `Minutes (trips under 60 minutes)` = explore |> filter(minutes < 60) |> transmute(value = minutes),
+  `log1p(seconds)` = explore |> transmute(value = log1p(trip_duration)),
+  .id = "scale"
+) |>
+  mutate(scale = fct_inorder(scale)) |>
+  ggplot(aes(value)) +
+  geom_histogram(bins = 50, fill = blue, colour = "white", linewidth = 0.2) +
+  facet_wrap(~scale, scales = "free") +
+  scale_y_continuous(labels = scales::comma) +
+  labs(title = "Most trips are short, with a long tail", x = NULL, y = "Trips")
+```
+
+The typical trip is 11 minutes, and half are between 6.6 and 17.9 minutes. A few long trips stretch the right side. After taking the log, the shape is much closer to a bell curve, so I trained the models on `log1p(trip_duration)`. This also matches how Kaggle scores it.
+
+### Q2. How do volume and duration vary by hour, weekday and month?
+
+```{r q2}
+explore |>
+  group_by(hour) |>
+  summarise(`Trips` = n(), `Median minutes` = median(minutes)) |>
+  pivot_longer(-hour) |>
+  mutate(name = fct_inorder(name)) |>
+  ggplot(aes(hour, value)) +
+  geom_col(fill = blue, width = 0.75) +
+  facet_wrap(~name, scales = "free_y", ncol = 1) +
+  scale_y_continuous(labels = scales::comma) +
+  scale_x_continuous(breaks = seq(0, 23, 3)) +
+  labs(title = "Evenings are busiest, but afternoon trips take longest",
+       x = "Pickup hour", y = NULL)
+
+explore |> group_by(weekday) |>
+  summarise(trips = n(), median_minutes = median(minutes))
+explore |> group_by(month) |>
+  summarise(trips = n(), median_minutes = median(minutes))
+```
+
+- **Hour:** most trips start from 6 to 8 pm. The longest trips are around 2 to 3 pm (about 12 minutes), and the shortest are at 6 am (about 8).
+- **Weekday:** Thursday is the longest (11.8 minutes) and Sunday the shortest (10).
+- **Month:** trips slowly get longer, from 10.5 minutes in January to 11.6 in June.
+
+### Q3. Which pickup periods have longer or more variable trips?
+
+```{r q3}
+explore |>
+  group_by(weekend, period = cut(hour, c(-1, 5, 9, 15, 19, 23),
+                                 labels = c("12-6 am", "6-10 am", "10 am-4 pm", "4-8 pm", "8 pm-12 am"))) |>
+  summarise(median = median(minutes), middle_half_spread = IQR(minutes),
+            median_km = median(km), median_kmh = median(kmh)) |>
+  arrange(desc(middle_half_spread))
+```
+
+Weekdays from 10 am to 4 pm. The median is 12.6 minutes and the middle half is spread over 13.1 minutes, both the highest. These trips are also the shortest in distance (1.8 km), so the reason is slow traffic, about 10 km/h. Early weekend mornings are the fastest and easiest to predict.
+
+### Q4. How does passenger count relate to duration?
+
+```{r q4}
+explore |>
+  group_by(passenger_count) |>
+  summarise(trips = n(), median_minutes = median(minutes), median_km = median(km))
+```
+
+Barely at all. Trips with 1 to 6 passengers all have a median of about 11 to 12 minutes. The groups with 0 or more than 6 passengers are too small to say anything.
+
+### Q5. Are there differences between vendors or store-and-forward trips?
+
+```{r q5}
+train |>
+  group_by(vendor_id) |>
+  summarise(trips = n(), median_minutes = median(trip_duration) / 60,
+            mean_minutes = mean(trip_duration) / 60, over_3_hours = sum(trip_duration > 10800))
+
+explore |>
+  group_by(store_and_fwd_flag) |>
+  summarise(trips = n(), median_minutes = median(minutes), median_km = median(km))
+```
+
+Typical trips are the same for both vendors (11 minutes). Vendor 2 has a higher average, but only because of its 24-hour errors. Store-and-forward trips are longer (13.6 minutes), but they also go farther, and they are under 1% of trips.
+
+## Geographic patterns
+
+### Q6. Which areas have the most trips?
+
+I put each pickup and drop-off into the nearest of 23 well-known areas. The centres are approximate, so these are not official borders.
+
+```{r q6, fig.height=5}
+bind_rows(Pickups = count(explore, area = from), `Drop-offs` = count(explore, area = to),
+          .id = "type") |>
+  mutate(type = fct_inorder(type)) |>
+  group_by(type) |>
+  slice_max(n, n = 10) |>
+  ungroup() |>
+  mutate(label = fct_reorder(paste(area, type, sep = "__"), n)) |>
+  ggplot(aes(n, label)) +
+  geom_col(fill = blue, width = 0.65) +
+  facet_wrap(~type, scales = "free_y") +
+  scale_y_discrete(labels = \(x) sub("__.*", "", x)) +
+  scale_x_continuous(labels = \(x) paste0(x / 1000, "k")) +
+  labs(title = "Almost everything happens in Manhattan", x = "Trips", y = NULL)
+```
+
+```{r map, fig.height=5.2}
+explore |>
+  filter(between(pickup_longitude, -74.03, -73.76), between(pickup_latitude, 40.62, 40.85)) |>
+  ggplot(aes(pickup_longitude, pickup_latitude)) +
+  geom_bin2d(bins = 200) +
+  scale_fill_gradient(low = "#d6e6fa", high = "#0b3a75", trans = "log10",
+                      labels = scales::comma, name = "Pickups") +
+  coord_quickmap() +
+  labs(title = "Pickups fill Manhattan and the two airports", x = NULL, y = NULL) +
+  theme(legend.position = "right")
+```
+
+Times Square, Midtown East and the Upper East Side are the top three for both pickups and drop-offs. Outside Manhattan, the two airports stand out the most.
+
+### Q7. How strongly is distance related to duration?
+
+```{r q7}
+explore |>
+  summarise(plain = cor(km, minutes), logs = cor(log1p(km), log1p(trip_duration)),
+            all_trips_with_errors = cor(train$km, train$trip_duration))
+
+set.seed(123)
+explore |>
+  slice_sample(n = 20000) |>
+  filter(km > 0.1) |>
+  ggplot(aes(km, minutes)) +
+  geom_point(colour = blue, alpha = 0.12, size = 0.6) +
+  scale_x_log10() +
+  scale_y_log10(breaks = c(1, 3, 10, 30, 100)) +
+  labs(title = "Farther means longer, but with a wide spread",
+       x = "Straight-line distance in km (log scale)", y = "Minutes (log scale)")
+```
+
+Strongly. The correlation is 0.77, or 0.78 on the log scale. If I include the bad records, it drops to 0.09, which shows how much a few errors can hide. The spread is still wide: a 2 km ride can take 5 minutes or 20, so distance alone is not enough.
+
+### Q8. Which routes have unusually long travel times?
+
+I compared each route's usual time with the usual time for all trips in the same distance band.
+
+```{r q8}
+explore |>
+  group_by(half_km = round(km * 2) / 2) |>
+  mutate(usual = median(minutes)) |>
+  group_by(from, to) |>
+  summarise(trips = n(), km = median(km), minutes = median(minutes), usual = median(usual)) |>
+  ungroup() |>
+  filter(trips >= 1000) |>
+  mutate(times_longer = minutes / usual) |>
+  slice_max(times_longer, n = 8)
+```
+
+Trips across Midtown, like Midtown East to Chelsea, take about 36% longer than other trips of the same distance. Trips from Manhattan to Brooklyn (Williamsburg and Downtown Brooklyn) are also 27 to 36% longer, likely because cars have to go around to a bridge or tunnel. LaGuardia to Times Square is 30% longer.
+
+### Q10. Does the same distance take longer at different times?
+
+```{r q10}
+explore |>
+  filter(between(km, 2, 3)) |>
+  mutate(day = ifelse(weekend, "Weekend", "Weekday")) |>
+  group_by(day, hour) |>
+  summarise(minutes = median(minutes)) |>
+  ggplot(aes(hour, minutes, colour = day)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  scale_colour_manual(values = c(Weekday = blue, Weekend = orange)) +
+  scale_x_continuous(breaks = seq(0, 23, 3)) +
+  expand_limits(y = 0) +
+  labs(title = "The same 2-3 km ride is slowest on weekdays",
+       x = "Pickup hour", y = "Median minutes", colour = NULL)
+
+explore |> filter(between(km, 2, 3), !weekend) |> group_by(hour) |>
+  summarise(minutes = median(minutes)) |>
+  filter(minutes %in% range(minutes))
+```
+
+Yes. On weekdays, the same 2 to 3 km ride takes 7.2 minutes at 5 am and 15.4 minutes at 11 am, which is more than double. Weekends are flatter, with a peak of about 12 minutes.
+
+# 5. Feature engineering
+
+```{r features}
+holidays <- as.Date(c("2016-01-01", "2016-01-18", "2016-02-15", "2016-05-30"))
+
+near <- function(lon, lat, name) {
+  place <- areas[areas$area == name, ]
+  distance_km(lon, lat, place$lon, place$lat) < 2
+}
+
+add_features <- function(data) {
+  data |>
+    mutate(
+      stored = as.integer(store_and_fwd_flag == "Y"),
+      # Time
+      year = year(pickup_datetime),
+      month = month(pickup_datetime),
+      day = mday(pickup_datetime),
+      weekday = wday(pickup_datetime, week_start = 1),
+      hour = hour(pickup_datetime),
+      minute_of_day = 60 * hour + minute(pickup_datetime),
+      weekend = as.integer(weekday >= 6),
+      rush_hour = as.integer(weekday <= 5 & hour %in% c(7:9, 16:19)),
+      holiday = as.integer(as_date(pickup_datetime) %in% holidays),
+      # Place
+      lat_change = dropoff_latitude - pickup_latitude,
+      lon_change = dropoff_longitude - pickup_longitude,
+      manhattan_km = distance_km(pickup_longitude, pickup_latitude,
+                                 pickup_longitude, dropoff_latitude) +
+        distance_km(pickup_longitude, pickup_latitude,
+                    dropoff_longitude, pickup_latitude),
+      direction = atan2(lon_change * cospi(pickup_latitude / 180), lat_change),
+      from_area = nearest_area(pickup_longitude, pickup_latitude),
+      to_area = nearest_area(dropoff_longitude, dropoff_latitude),
+      airport = as.integer(
+        near(pickup_longitude, pickup_latitude, "JFK Airport") |
+          near(pickup_longitude, pickup_latitude, "LaGuardia Airport") |
+          near(dropoff_longitude, dropoff_latitude, "JFK Airport") |
+          near(dropoff_longitude, dropoff_latitude, "LaGuardia Airport"))
+    )
+}
+
+train <- add_features(train)
+n_distinct(train$year)
+
+basic <- c("vendor_id", "passenger_count", "stored")
+time <- c("month", "day", "weekday", "hour", "minute_of_day", "weekend", "rush_hour", "holiday")
+place <- c("pickup_longitude", "pickup_latitude", "dropoff_longitude", "dropoff_latitude",
+           "km", "manhattan_km", "lat_change", "lon_change", "direction",
+           "from_area", "to_area", "airport")
+```
+
+| Feature | Why it should help |
+|---|---|
+| Hour, minute of day | Traffic changes during the day |
+| Weekday, weekend | Weekends have less work traffic |
+| Rush hour | Marks 7-9 am and 4-7 pm on weekdays |
+| Month, day | Trips get slowly longer through the year |
+| Holiday | Traffic is lighter on public holidays |
+| Year | Required, but it is always 2016, so I left it out of the models |
+| Straight-line distance | The main reason a trip takes longer |
+| Manhattan distance | Closer to how cars drive on a street grid |
+| Latitude and longitude change, direction | Going across Manhattan is not the same as going up or down it |
+| Pickup and drop-off area | Some areas are always slower |
+| Airport trip | These are long and use highways |
+
+### How I prevented leakage
+
+- I never use `dropoff_datetime`, `trip_duration` or speed as predictors.
+- Every feature uses only its own row, a fixed list of places or a fixed list of holidays. Nothing is learned from the validation or test trips.
+- The cleaning rules only remove training rows.
+
+# 6. Validation strategy
+
+I sorted the trips by time and split them into three parts:
+
+```{r split}
+n <- nrow(train)
+train <- train |>
+  mutate(part = case_when(row_number() <= 0.64 * n ~ "1. Train",
+                          row_number() <= 0.80 * n ~ "2. Tune",
+                          .default = "3. Validate"))
+
+train |>
+  group_by(part) |>
+  summarise(trips = n(), from = min(pickup_datetime), to = max(pickup_datetime), bad = sum(bad))
+
+early <- train |> filter(part == "1. Train", !bad)
+tune <- train |> filter(part == "2. Tune")
+fit_data <- train |> filter(part != "3. Validate", !bad)
+validation <- train |> filter(part == "3. Validate")
+```
+
+- **Train:** fits the models while I choose the settings.
+- **Tune:** later trips, used only to choose the settings.
+- **Validate:** the latest 20%. I only used it to compare the finished models.
+
+After choosing the settings, each model is trained again on the first 80%. A random split would be unfair here, because the model could learn from trips that happened after the ones it is predicting.
+
+```{r metrics}
+scores <- function(actual, predicted) {
+  tibble(rmsle = sqrt(mean((log1p(predicted) - log1p(actual))^2)),
+         mae = mean(abs(predicted - actual)),
+         rmse = sqrt(mean((predicted - actual)^2)),
+         median_error = median(abs(predicted - actual)))
+}
+```
+
+# 7. Models
+
+## Baselines
+
+### Q11. How well does a simple baseline do?
+
+```{r q11}
+guess_overall <- rep(median(fit_data$trip_duration), nrow(validation))
+
+by_hour <- tapply(fit_data$trip_duration, fit_data$hour, median)
+guess_hour <- as.numeric(by_hour[as.character(validation$hour)])
+
+by_band <- tapply(fit_data$trip_duration, distance_bands(fit_data$km), median)
+guess_band <- as.numeric(by_band[as.character(distance_bands(validation$km))])
+
+bind_rows(`Overall median` = scores(validation$trip_duration, guess_overall),
+          `Median by hour` = scores(validation$trip_duration, guess_hour),
+          `Median by distance band` = scores(validation$trip_duration, guess_band),
+          .id = "baseline")
+```
+
+Guessing the overall median gives an RMSLE of 0.813. Using the median for each hour barely helps (0.807). Using the median for each distance band is much better (0.560), so that is the baseline to beat.
+
+## Linear regression
+
+I used a random 300,000 of the cleaned trips to fit this one, because the full data needs too much memory. A linear model with about 90 numbers to learn doesn't need more than that.
+
+```{r linear}
+linear_formula <- log1p(trip_duration) ~ log1p(km) + log1p(manhattan_km) + km +
+  factor(hour) * weekend + factor(weekday) + month + holiday + airport +
+  factor(vendor_id) + passenger_count + stored +
+  factor(from_area) + factor(to_area) + sin(direction) + cos(direction)
+
+set.seed(123)
+linear_model <- lm(linear_formula, data = slice_sample(fit_data, n = 300000))
+guess_linear <- pmax(0, expm1(predict(linear_model, validation)))
+
+summary(linear_model)$r.squared
+```
+
+## Boosted trees
+
+Boosted trees (LightGBM) build many small trees, and each new one fixes the errors of the ones before. I tested three tree sizes on the tuning period. Training stops when 30 new trees in a row bring no improvement.
+
+```{r boosting}
+settings <- function(leaves) {
+  list(objective = "regression", metric = "rmse", num_leaves = leaves,
+       learning_rate = 0.15, min_data_in_leaf = 50, feature_fraction = 0.8,
+       bagging_fraction = 0.8, bagging_freq = 1, seed = 123, verbose = -1,
+       deterministic = TRUE, force_row_wise = TRUE,
+       num_threads = parallel::detectCores(logical = FALSE))
+}
+
+to_dataset <- function(data, columns, ...) {
+  lgb.Dataset(as.matrix(data[columns]), label = log1p(data$trip_duration), ...)
+}
+
+# Fit on the early trips and stop when the tuning period stops improving
+tune_boosting <- function(columns, leaves) {
+  training <- to_dataset(early, columns)
+  clean_tune <- filter(tune, !bad)
+  lgb.train(settings(leaves), training, nrounds = 1000,
+            valids = list(tune = lgb.Dataset.create.valid(
+              training, as.matrix(clean_tune[columns]), label = log1p(clean_tune$trip_duration))),
+            early_stopping_rounds = 30, verbose = -1)
+}
+
+fit_boosting <- function(data, columns, leaves, rounds) {
+  lgb.train(settings(leaves), to_dataset(data, columns), nrounds = rounds, verbose = -1)
+}
+
+predict_seconds <- function(model, data, columns) {
+  pmax(0, expm1(predict(model, as.matrix(data[columns]))))
+}
+
+all_columns <- c(basic, time, place)
+tuned <- lapply(c(31, 127, 255), \(leaves) tune_boosting(all_columns, leaves))
+tuning <- tibble(leaves = c(31, 127, 255),
+                 trees = sapply(tuned, \(m) m$best_iter),
+                 tuning_rmsle = sapply(tuned, \(m) m$best_score))
+tuning
+
+best <- which.min(tuning$tuning_rmsle)
+best_leaves <- tuning$leaves[best]
+best_trees <- tuning$trees[best]
+
+boosted_model <- fit_boosting(fit_data, all_columns, best_leaves, best_trees)
+guess_boosted <- predict_seconds(boosted_model, validation, all_columns)
+```
+
+The biggest trees (255 leaves) were the best, but the three are very close.
+
+# 8. Comparing the models
+
+### Q14. Which model is the best on the chronological validation set?
+
+```{r q14}
+comparison <- bind_rows(
+  `Overall median` = scores(validation$trip_duration, guess_overall),
+  `Median by distance band` = scores(validation$trip_duration, guess_band),
+  `Linear regression` = scores(validation$trip_duration, guess_linear),
+  `Boosted trees` = scores(validation$trip_duration, guess_boosted),
+  .id = "model"
+)
+comparison |> mutate(rmsle = round(rmsle, 4), across(mae:median_error, round))
+
+# The same comparison without the bad records
+ok <- !validation$bad
+bind_rows(
+  `Linear regression` = scores(validation$trip_duration[ok], guess_linear[ok]),
+  `Boosted trees` = scores(validation$trip_duration[ok], guess_boosted[ok]),
+  .id = "model"
+) |> mutate(rmsle = round(rmsle, 4), across(mae:median_error, round))
+```
+
+Errors are in seconds, except RMSLE.
+
+The boosted trees, with an RMSLE of 0.401. Linear regression gets 0.474 and the best baseline 0.560. Boosted trees are also the best on every other metric. Half of their guesses are within 114 seconds of the real time.
+
+The RMSE looks terrible for every model (over 3,000 seconds) because of the 24-hour records. Without the bad records, it drops to 316 seconds and the RMSLE to 0.341. I still use 0.401 as my main score, because the Kaggle data has these errors too.
+
+### Q12 and Q13. How much do the time and geographic features add?
+
+I trained the same kind of model three times, adding one group of features each time.
+
+```{r q12}
+steps <- list(`Basic only` = basic, `+ time` = c(basic, time))
+step_scores <- map_dfr(steps, \(columns) {
+  rounds <- max(1, tune_boosting(columns, best_leaves)$best_iter)
+  model <- fit_boosting(fit_data, columns, best_leaves, rounds)
+  scores(validation$trip_duration, predict_seconds(model, validation, columns))
+}, .id = "features") |>
+  bind_rows(scores(validation$trip_duration, guess_boosted) |>
+              mutate(features = "+ time + geographic"))
+
+step_scores |>
+  transmute(features, rmsle = round(rmsle, 4), improvement = round(lag(rmsle) - rmsle, 4),
+            mae = round(mae))
+```
+
+- **Time features (Q12):** only a small gain, from 0.813 to 0.801.
+- **Geographic features (Q13):** a huge gain, from 0.801 to 0.401.
+
+But this doesn't mean time is useless. Knowing it is 3 pm doesn't help much if you don't know how far the trip is. Once the model knows the distance, the hour becomes its second most useful feature (see section 10).
+
+# 9. Where the model goes wrong
+
+### Q15. When and where are the errors the largest?
+
+```{r q15}
+errors <- validation |>
+  transmute(
+    actual = trip_duration, predicted = guess_boosted, bad,
+    km, hour, vendor = vendor_id,
+    from = areas$area[from_area], to = areas$area[to_area],
+    day = ifelse(weekend == 1, "Weekend", "Weekday"),
+    weekday_name = wday(pickup_datetime, label = TRUE, week_start = 1),
+    distance = distance_bands(km),
+    length = cut(trip_duration / 60, c(-Inf, 10, 30, Inf),
+                 labels = c("Short (up to 10 min)", "Medium (10-30 min)", "Long (over 30 min)")),
+    log_error = log1p(predicted) - log1p(actual)
+  )
+
+# Without the bad records, so a few 24-hour trips don't hide the pattern
+by_group <- function(...) {
+  errors |>
+    filter(!bad) |>
+    group_by(...) |>
+    summarise(trips = n(), rmsle = round(sqrt(mean(log_error^2)), 3),
+              mae_min = round(mean(abs(predicted - actual)) / 60, 1),
+              median_error_min = round(median(abs(predicted - actual)) / 60, 1),
+              average_error_min = round(mean(predicted - actual) / 60, 1)) |>
+    ungroup()
+}
+
+by_group(day)
+by_group(weekday_name)
+by_group(distance)
+by_group(length)
+by_group(vendor)
+by_group(from) |> filter(trips >= 1000) |> slice_max(mae_min, n = 5)
+by_group(to) |> filter(trips >= 1000) |> slice_max(mae_min, n = 5)
+
+by_group(hour) |>
+  ggplot(aes(hour, mae_min)) +
+  geom_col(fill = blue, width = 0.75) +
+  scale_x_continuous(breaks = seq(0, 23, 3)) +
+  labs(title = "Errors are the largest in the afternoon",
+       x = "Pickup hour", y = "Average error (minutes)")
+```
+
+An average error below zero means the model guessed too short.
+
+- **Hour:** 3 to 4 pm is the worst, off by 4 minutes on average. 6 am is the best, off by 1.9.
+- **Weekday:** Wednesday and Thursday are the worst in minutes. Sunday has the highest RMSLE.
+- **Distance:** in minutes, trips over 10 km are the worst (6.8). In RMSLE, trips under 1 km are the worst (0.569), because being off by 2 minutes is a lot for a 4-minute ride.
+- **Trip length:** trips over 30 minutes are guessed 7.2 minutes too short on average.
+- **Location:** trips from or to JFK are the worst, off by 6.9 minutes.
+- **Vendor:** almost no difference.
+
+**Why one score is not enough:** the overall score looks fine, but it hides that airport and long trips are often guessed too short. Those are the trips where a passenger could miss a flight.
+
+```{r residuals, fig.height=3.8}
+quantile(errors$log_error, c(0.01, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99)) |> round(2)
+
+errors |>
+  filter(!bad) |>
+  ggplot(aes(log_error)) +
+  geom_histogram(binwidth = 0.05, fill = blue, colour = "white", linewidth = 0.2) +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  coord_cartesian(xlim = c(-1.5, 1.5)) +
+  scale_y_continuous(labels = scales::comma) +
+  labs(title = "Most errors are small and centred near zero",
+       x = "Error on the log scale (left = guessed too short)", y = "Trips")
+
+# How much of the total score comes from the worst records?
+tibble(group = c("Trips over 3 hours", "All other trips"),
+       trips = c(sum(errors$actual > 10800), sum(errors$actual <= 10800)),
+       share_of_squared_error = c(sum(errors$log_error[errors$actual > 10800]^2),
+                                  sum(errors$log_error[errors$actual <= 10800]^2)) /
+         sum(errors$log_error^2))
+```
+
+Most errors are centred near zero. But the 443 trips over 3 hours are only 0.2% of the validation data and make up 21% of the squared error. No model can predict a meter that was left on.
+
+# 10. What the model uses
+
+I shuffled one group of features at a time and checked how much the RMSLE got worse. Features that say almost the same thing were shuffled together.
+
+```{r importance}
+groups <- list(
+  `Distance and change in position` = c("km", "manhattan_km", "lat_change", "lon_change"),
+  `Drop-off place` = c("dropoff_longitude", "dropoff_latitude", "to_area"),
+  `Pickup place` = c("pickup_longitude", "pickup_latitude", "from_area"),
+  `Direction` = "direction",
+  `Airport trip` = "airport",
+  `Hour and minute` = c("hour", "minute_of_day", "rush_hour"),
+  `Weekday and weekend` = c("weekday", "weekend"),
+  `Month and day` = c("month", "day"),
+  `Holiday` = "holiday",
+  `Vendor` = "vendor_id",
+  `Passengers` = "passenger_count",
+  `Store-and-forward` = "stored"
+)
+
+set.seed(123)
+sample_rows <- validation |> filter(!bad) |> slice_sample(n = 50000)
+sample_score <- function(data) {
+  scores(data$trip_duration, predict_seconds(boosted_model, data, all_columns))$rmsle
+}
+normal <- sample_score(sample_rows)
+
+importance <- map_dbl(groups, \(columns) {
+  shuffled <- sample_rows
+  shuffled[columns] <- sample_rows[sample(nrow(sample_rows)), columns]
+  sample_score(shuffled) - normal
+}) |>
+  enframe(name = "feature", value = "increase")
+
+ggplot(importance, aes(increase, fct_reorder(feature, increase))) +
+  geom_col(fill = blue, width = 0.65) +
+  geom_text(aes(label = sprintf("%.3f", round(increase, 3) + 0)), hjust = -0.15, size = 3.5) +
+  scale_x_continuous(expand = expansion(mult = c(0.02, 0.15))) +
+  labs(title = "Distance matters the most, then time of day",
+       x = "How much worse RMSLE gets when shuffled", y = NULL)
+```
+
+Distance is by far the most important, followed by the hour. Then come direction, drop-off place, weekday and pickup place. Passenger count, store-and-forward, and month and day add almost nothing. The airport flag also adds little, because the coordinates already show it.
+
+This makes sense: far trips take longer, and traffic depends on the time and place. It shows what helps the prediction, not what causes the delay.
+
+# 11. Giving a range instead of one number
+
+I used the tuning period to see how far off the model usually is for each distance band. Then I turned each prediction into a range that should cover 80% of trips, and checked it on the validation trips.
+
+```{r range}
+tune_error <- log1p(tune$trip_duration) -
+  predict(tuned[[best]], as.matrix(tune[all_columns]))
+
+ranges <- tibble(distance = distance_bands(tune$km), error = tune_error) |>
+  group_by(distance) |>
+  summarise(low = quantile(error, 0.1), high = quantile(error, 0.9))
+
+errors |>
+  left_join(ranges, by = "distance") |>
+  mutate(from_min = expm1(log1p(predicted) + low) / 60,
+         to_min = expm1(log1p(predicted) + high) / 60,
+         inside = actual / 60 >= from_min & actual / 60 <= to_min) |>
+  group_by(distance) |>
+  summarise(trips = n(), typical_prediction = median(predicted) / 60,
+            typical_low = median(from_min), typical_high = median(to_min),
+            covered = mean(inside))
+```
+
+The ranges covered 78 to 80% of trips in every band, close to the 80% I wanted. For example, a 14-minute prediction for a 2 to 5 km ride would be shown as about 11 to 20 minutes.
+
+# 12. Kaggle submission
+
+I trained the same model again on all the clean training trips, then predicted the test trips.
+
+```{r submission}
+final_model <- fit_boosting(filter(train, !bad), all_columns, best_leaves, best_trees)
+test_ready <- add_features(test)
+
+submission <- tibble(id = test$id,
+                     trip_duration = round(predict_seconds(final_model, test_ready, all_columns), 1))
+
+# Checks from the brief
+sample_file <- fread("data/sample_submission.csv")
+stopifnot(
+  identical(names(submission), c("id", "trip_duration")),
+  nrow(submission) == nrow(test),
+  all(submission$id == sample_file$id),
+  !any(duplicated(submission$id)),
+  all(is.finite(submission$trip_duration)),
+  all(submission$trip_duration >= 0)
+)
+
+fwrite(submission, "submission.csv")
+
+summary(submission$trip_duration)
+```
+
+The file passed all the checks.
+
+**Kaggle public score: 0.38819 RMSLE** (username `ellahdbenerado`, submitted 2 January 2027). Lower is better. This was my only submission, so I didn't tune the model using the leaderboard. The proof is in `evidence/`.
+
+# 13. Using this in real life
+
+### Q16. How could predicted durations help?
+
+- **Passengers:** see a likely arrival time before the ride starts, and leave earlier for flights.
+- **Drivers:** know how long they will be busy before their next trip.
+- **Dispatchers:** see when cars will be free again and send more cars to slow areas.
+
+These should help drivers, not be used to punish them for slow trips.
+
+### Q17. When should the system show a wider range?
+
+- Airport trips and trips over 10 km
+- Weekday afternoons
+- Very short trips, where a small delay changes a lot
+- Places or dates with few past trips
+
+### Q18. What could make the model fail?
+
+- Snowstorms. On 23 January 2016, a blizzard day, there were only 1,648 trips in the data, compared with about 8,000 on a normal day.
+- Accidents, road closures, parades and big events
+- Summer to December, since the data stops in June
+- Newer changes, like ride-hailing apps, new road rules or new tolls
+
+### My recommendations
+
+1. **Show a range, not one number.** Use section 11 as a starting point.
+2. **Add extra time for airport and long trips,** since the model usually guesses them too short.
+3. **Fix the meter problem with vendor 2.** It has 99% of the trips over 3 hours.
+4. **Check the errors every month and retrain,** because trips got slowly longer over the six months.
+
+# 14. Reflection
+
+1. **Which data issue mattered most?** The trips of around 24 hours. They are rare but make up about a fifth of the error.
+2. **Which rules did I use for implausible trips?** Over 3 hours, under 10 seconds, faster than 100 km/h, or outside New York. Real city rides should not look like that.
+3. **Most useful time feature?** The hour and minute of pickup.
+4. **Most useful geographic feature?** Distance.
+5. **How did I prevent leakage?** I never used the drop-off time, the duration or the speed, and I trained only on trips before the validation period.
+6. **Why a chronological split?** In real life, the model learns from past trips and predicts future ones. A random split would let it see the future.
+7. **Why boosted trees?** They were the best on every metric, and they can learn that the same distance takes longer at certain hours and places.
+8. **Kaggle compared with local?** Kaggle is a bit better: 0.388 against 0.401.
+9. **What could explain the gap?** Kaggle's test trips are from the same six months as the training data, so the final model has seen trips from the same days. My validation was harder because it was all in the future. The number of 24-hour errors in each set can also move the score.
+10. **Largest errors?** In minutes, airport trips and trips over 30 minutes. In RMSLE, trips under 1 km.
+11. **What is missing?** Live traffic, weather, road closures, events, the actual route and the road distance.
+12. **How should uncertainty be shown?** As a range, like "11 to 20 minutes", and wider for airport trips. Dispatchers could also see how often the range is right.
+
+# 15. Limitations
+
+- Straight-line distance is not the real road distance.
+- There is no traffic, weather or event data.
+- The data is from January to June 2016, so it is old and misses half the year.
+- The model needs the drop-off point before the ride starts.
+- My area centres are approximate, not official borders.
+- The linear model was trained on a sample of 300,000 trips.
+- I removed bad trips from training only, so the model can't predict meter errors in the test data.
+- Most trips are in Manhattan, so other areas are less reliable.
+
+---
+
+**AI use:** I used Claude (an AI assistant) to help with the code and draft the answers. I reviewed the report before submitting it.
