@@ -18,4 +18,4 @@ ref  fileName        date                        description                    
 
 ## Screenshot
 
-To be added.
+![Kaggle submission and score](kaggle_score.png)
