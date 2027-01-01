@@ -294,3 +294,7 @@ results/                 Business question results
 - **Data:** [Wide World Importers CSV dataset](https://www.kaggle.com/datasets/pauloviniciusornelas/wwimporters) on Kaggle, by pauloviniciusornelas. The original sample database is by Microsoft.
 - **Schema documentation:** Microsoft's [OLTP catalog](https://learn.microsoft.com/en-us/sql/samples/wide-world-importers-oltp-database-catalog?view=sql-server-ver15) and [data warehouse catalog](https://learn.microsoft.com/en-us/sql/samples/wide-world-importers-dw-database-catalog?view=sql-server-ver15).
 - **Starter code:** the [Analytics Solutions Bootcamp](https://github.com/imjbmkz/analytics-solutions-bootcamp) Module 3 guide.
+
+## AI use
+
+I used Claude (an AI assistant) to help build this pipeline and draft the written answers.
