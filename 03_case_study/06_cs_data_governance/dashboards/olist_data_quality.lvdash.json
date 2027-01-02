@@ -1,0 +1,1455 @@
+{
+  "datasets": [
+    {
+      "name": "totals",
+      "displayName": "Totals",
+      "queryLines": [
+        "SELECT sum(records) AS records, sum(valid_records) AS valid_records, sum(quarantined_records) AS quarantined_records,\n",
+        "  sum(valid_with_warning) AS warnings, sum(valid_records) / sum(records) AS pass_rate,\n",
+        "  sum(quarantined_records) / sum(records) AS failure_rate\n",
+        "FROM workspace.olist_processed.dq_table_results\n"
+      ]
+    },
+    {
+      "name": "tables",
+      "displayName": "Results by table",
+      "queryLines": [
+        "SELECT table_name AS `Table`, records AS `Checked`, valid_records AS `Valid`, quarantined_records AS `Quarantined`,\n",
+        "  valid_with_warning AS `Valid with a warning`, valid_records / records AS `Pass rate`\n",
+        "FROM workspace.olist_processed.dq_table_results ORDER BY quarantined_records DESC\n"
+      ]
+    },
+    {
+      "name": "rules",
+      "displayName": "Results by rule",
+      "queryLines": [
+        "SELECT rule_id AS `Rule`, concat(rule_id, ' ', table_name, ': ', rule) AS `Rule name`, dimension AS `Dimension`, table_name AS `Table`, field AS `Field`,\n",
+        "  rule AS `Condition`, reason AS `Why it matters`, action AS `Action`, failures AS `Failures`, failure_rate AS `Failure rate`\n",
+        "FROM workspace.olist_processed.dq_rule_results ORDER BY failures DESC, rule_id\n"
+      ]
+    },
+    {
+      "name": "blocking",
+      "displayName": "Quarantine rules that failed",
+      "queryLines": [
+        "SELECT rule_id AS `Rule`, concat(rule_id, ' ', rule) AS `Rule name`, dimension AS `Dimension`, table_name AS `Table`, failures AS `Failures`\n",
+        "FROM workspace.olist_processed.dq_rule_results WHERE action = 'Quarantine' AND failures > 0\n"
+      ]
+    },
+    {
+      "name": "warning_rules",
+      "displayName": "Warnings",
+      "queryLines": [
+        "SELECT concat(rule_id, ' ', rule) AS `Rule name`, table_name AS `Table`, failures AS `Failures`\n",
+        "FROM workspace.olist_processed.dq_rule_results WHERE action = 'Warning' AND failures > 0\n"
+      ]
+    },
+    {
+      "name": "impact",
+      "displayName": "Effect on the dashboard",
+      "queryLines": [
+        "SELECT metric AS `Metric`, before_checks AS `Before the checks`, after_checks AS `After the checks`,\n",
+        "  (after_checks - before_checks) / before_checks AS `Change`\n",
+        "FROM workspace.olist_processed.dq_impact ORDER BY position\n"
+      ]
+    },
+    {
+      "name": "pipeline",
+      "displayName": "Pipeline checks",
+      "queryLines": [
+        "SELECT count(*) AS checks, count_if(problems = 0) AS passed, count_if(problems > 0) AS failed FROM workspace.olist_processed.pipeline_checks\n"
+      ]
+    },
+    {
+      "name": "quarantine",
+      "displayName": "Quarantined records",
+      "queryLines": [
+        "SELECT table_name AS `Table`, record_key AS `Record`, failed_rule_count AS `Rules failed`, why_it_failed AS `Why it failed`,\n",
+        "  source_file AS `Source file`, record AS `Original record`\n",
+        "FROM workspace.olist_processed.quarantine ORDER BY failed_rule_count DESC, table_name, record_key\n"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "trust",
+      "displayName": "Can we trust the data?",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layout": [
+        {
+          "widget": {
+            "name": "w037",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Can we trust the data?\n",
+                "**Yes, for the operational dashboard.** Almost all records pass, and the ones that fail are kept out of it. Removing them changes sales by less than 1%. Reviews need the most attention.\n"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "w038",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "totals",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "value",
+                      "expression": "SUM(`records`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "showTitle": true,
+                "title": "Records checked"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "value",
+                  "displayName": "Records checked",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 1,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "w039",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "totals",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "value",
+                      "expression": "SUM(`valid_records`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "showTitle": true,
+                "title": "Valid"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "value",
+                  "displayName": "Valid",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 1,
+            "y": 2,
+            "width": 1,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "w040",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "totals",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "value",
+                      "expression": "SUM(`quarantined_records`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "showTitle": true,
+                "title": "Quarantined"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "value",
+                  "displayName": "Quarantined",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 2,
+            "width": 1,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "w041",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "totals",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "value",
+                      "expression": "MAX(`pass_rate`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "showTitle": true,
+                "title": "Pass rate"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "value",
+                  "displayName": "Pass rate",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 1,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "w042",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "totals",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "value",
+                      "expression": "MAX(`failure_rate`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "showTitle": true,
+                "title": "Failure rate"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "value",
+                  "displayName": "Failure rate",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 2,
+            "width": 1,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "w043",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "totals",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "value",
+                      "expression": "SUM(`warnings`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "showTitle": true,
+                "title": "Valid with a warning"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "value",
+                  "displayName": "Valid with a warning",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 5,
+            "y": 2,
+            "width": 1,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "w044",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "impact",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "name": "Metric",
+                      "expression": "`Metric`"
+                    },
+                    {
+                      "name": "Before the checks",
+                      "expression": "`Before the checks`"
+                    },
+                    {
+                      "name": "After the checks",
+                      "expression": "`After the checks`"
+                    },
+                    {
+                      "name": "Change",
+                      "expression": "`Change`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "frame": {
+                "showTitle": true,
+                "title": "Did removing bad records change the dashboard?"
+              },
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "Metric",
+                    "title": "Metric",
+                    "displayName": "Metric",
+                    "type": "string",
+                    "visible": true,
+                    "order": 0,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "Before the checks",
+                    "title": "Before the checks",
+                    "displayName": "Before the checks",
+                    "type": "float",
+                    "visible": true,
+                    "order": 1,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": {
+                      "type": "number-plain",
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "type": "max",
+                        "places": 2
+                      }
+                    }
+                  },
+                  {
+                    "fieldName": "After the checks",
+                    "title": "After the checks",
+                    "displayName": "After the checks",
+                    "type": "float",
+                    "visible": true,
+                    "order": 2,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": {
+                      "type": "number-plain",
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "type": "max",
+                        "places": 2
+                      }
+                    }
+                  },
+                  {
+                    "fieldName": "Change",
+                    "title": "Change",
+                    "displayName": "Change",
+                    "type": "float",
+                    "visible": true,
+                    "order": 3,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": {
+                      "type": "number-percent",
+                      "decimalPlaces": {
+                        "type": "max",
+                        "places": 2
+                      }
+                    }
+                  }
+                ]
+              },
+              "itemsPerPage": 25,
+              "condensed": true,
+              "withRowNumber": false,
+              "allowHTMLByDefault": false,
+              "invisibleColumns": [],
+              "paginationSize": "default"
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "w045",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "tables",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Table",
+                      "expression": "`Table`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "SUM(`Quarantined`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "showTitle": true,
+                "title": "Quarantined records by table"
+              },
+              "mark": {
+                "colors": [
+                  "#f47230"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Records",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "Table",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "Table"
+                },
+                "label": {
+                  "show": true
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 5,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "w046",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "tables",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "name": "Table",
+                      "expression": "`Table`"
+                    },
+                    {
+                      "name": "Checked",
+                      "expression": "`Checked`"
+                    },
+                    {
+                      "name": "Valid",
+                      "expression": "`Valid`"
+                    },
+                    {
+                      "name": "Quarantined",
+                      "expression": "`Quarantined`"
+                    },
+                    {
+                      "name": "Valid with a warning",
+                      "expression": "`Valid with a warning`"
+                    },
+                    {
+                      "name": "Pass rate",
+                      "expression": "`Pass rate`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "frame": {
+                "showTitle": true,
+                "title": "Results by table"
+              },
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "Table",
+                    "title": "Table",
+                    "displayName": "Table",
+                    "type": "string",
+                    "visible": true,
+                    "order": 0,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "Checked",
+                    "title": "Checked",
+                    "displayName": "Checked",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 1,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": {
+                      "type": "number-plain",
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "type": "max",
+                        "places": 0
+                      }
+                    }
+                  },
+                  {
+                    "fieldName": "Valid",
+                    "title": "Valid",
+                    "displayName": "Valid",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 2,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": {
+                      "type": "number-plain",
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "type": "max",
+                        "places": 0
+                      }
+                    }
+                  },
+                  {
+                    "fieldName": "Quarantined",
+                    "title": "Quarantined",
+                    "displayName": "Quarantined",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 3,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": {
+                      "type": "number-plain",
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "type": "max",
+                        "places": 0
+                      }
+                    }
+                  },
+                  {
+                    "fieldName": "Valid with a warning",
+                    "title": "Valid with a warning",
+                    "displayName": "Valid with a warning",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 4,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": {
+                      "type": "number-plain",
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "type": "max",
+                        "places": 0
+                      }
+                    }
+                  },
+                  {
+                    "fieldName": "Pass rate",
+                    "title": "Pass rate",
+                    "displayName": "Pass rate",
+                    "type": "float",
+                    "visible": true,
+                    "order": 5,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": {
+                      "type": "number-percent",
+                      "decimalPlaces": {
+                        "type": "max",
+                        "places": 2
+                      }
+                    }
+                  }
+                ]
+              },
+              "itemsPerPage": 25,
+              "condensed": true,
+              "withRowNumber": false,
+              "allowHTMLByDefault": false,
+              "invisibleColumns": [],
+              "paginationSize": "default"
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 11,
+            "width": 4,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "w047",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "pipeline",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "value",
+                      "expression": "SUM(`passed`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "showTitle": true,
+                "title": "Pipeline checks passed",
+                "showDescription": true,
+                "description": "Tests that no record was lost or counted twice"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "value",
+                  "displayName": "Pipeline checks passed",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 11,
+            "width": 1,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "w048",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "pipeline",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "value",
+                      "expression": "SUM(`failed`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "showTitle": true,
+                "title": "Pipeline checks failed"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "value",
+                  "displayName": "Pipeline checks failed",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 5,
+            "y": 11,
+            "width": 1,
+            "height": 7
+          }
+        }
+      ]
+    },
+    {
+      "name": "rules",
+      "displayName": "Rules",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layout": [
+        {
+          "widget": {
+            "name": "w049",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "blocking",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Rule name",
+                      "expression": "`Rule name`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "SUM(`Failures`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "showTitle": true,
+                "title": "Most failed rules (quarantined)",
+                "showDescription": true,
+                "description": "A record can fail more than one rule"
+              },
+              "mark": {
+                "colors": [
+                  "#f47230"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Failures",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "Rule name",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "Rule name"
+                },
+                "label": {
+                  "show": true
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 4,
+            "height": 9
+          }
+        },
+        {
+          "widget": {
+            "name": "w050",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "blocking",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Dimension",
+                      "expression": "`Dimension`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "SUM(`Failures`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "showTitle": true,
+                "title": "Failures by dimension"
+              },
+              "mark": {
+                "colors": [
+                  "#f47230"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Failures",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "Dimension",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "Dimension"
+                },
+                "label": {
+                  "show": true
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 0,
+            "width": 2,
+            "height": 9
+          }
+        },
+        {
+          "widget": {
+            "name": "w051",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "warning_rules",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Rule name",
+                      "expression": "`Rule name`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "SUM(`Failures`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "showTitle": true,
+                "title": "Warnings (still valid, but worth checking)"
+              },
+              "mark": {
+                "colors": [
+                  "#9aa5b1"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Warnings",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "Rule name",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "Rule name"
+                },
+                "label": {
+                  "show": true
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 9,
+            "width": 6,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "w052",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "rules",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "name": "Rule",
+                      "expression": "`Rule`"
+                    },
+                    {
+                      "name": "Dimension",
+                      "expression": "`Dimension`"
+                    },
+                    {
+                      "name": "Table",
+                      "expression": "`Table`"
+                    },
+                    {
+                      "name": "Field",
+                      "expression": "`Field`"
+                    },
+                    {
+                      "name": "Condition",
+                      "expression": "`Condition`"
+                    },
+                    {
+                      "name": "Why it matters",
+                      "expression": "`Why it matters`"
+                    },
+                    {
+                      "name": "Action",
+                      "expression": "`Action`"
+                    },
+                    {
+                      "name": "Failures",
+                      "expression": "`Failures`"
+                    },
+                    {
+                      "name": "Failure rate",
+                      "expression": "`Failure rate`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "frame": {
+                "showTitle": true,
+                "title": "All rules"
+              },
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "Rule",
+                    "title": "Rule",
+                    "displayName": "Rule",
+                    "type": "string",
+                    "visible": true,
+                    "order": 0,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "Dimension",
+                    "title": "Dimension",
+                    "displayName": "Dimension",
+                    "type": "string",
+                    "visible": true,
+                    "order": 1,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "Table",
+                    "title": "Table",
+                    "displayName": "Table",
+                    "type": "string",
+                    "visible": true,
+                    "order": 2,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "Field",
+                    "title": "Field",
+                    "displayName": "Field",
+                    "type": "string",
+                    "visible": true,
+                    "order": 3,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "Condition",
+                    "title": "Condition",
+                    "displayName": "Condition",
+                    "type": "string",
+                    "visible": true,
+                    "order": 4,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "Why it matters",
+                    "title": "Why it matters",
+                    "displayName": "Why it matters",
+                    "type": "string",
+                    "visible": true,
+                    "order": 5,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "Action",
+                    "title": "Action",
+                    "displayName": "Action",
+                    "type": "string",
+                    "visible": true,
+                    "order": 6,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "Failures",
+                    "title": "Failures",
+                    "displayName": "Failures",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 7,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": {
+                      "type": "number-plain",
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "type": "max",
+                        "places": 0
+                      }
+                    }
+                  },
+                  {
+                    "fieldName": "Failure rate",
+                    "title": "Failure rate",
+                    "displayName": "Failure rate",
+                    "type": "float",
+                    "visible": true,
+                    "order": 8,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": {
+                      "type": "number-percent",
+                      "decimalPlaces": {
+                        "type": "max",
+                        "places": 2
+                      }
+                    }
+                  }
+                ]
+              },
+              "itemsPerPage": 25,
+              "condensed": true,
+              "withRowNumber": false,
+              "allowHTMLByDefault": false,
+              "invisibleColumns": [],
+              "paginationSize": "default"
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 16,
+            "width": 6,
+            "height": 12
+          }
+        }
+      ]
+    },
+    {
+      "name": "quarantine",
+      "displayName": "Quarantined records",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layout": [
+        {
+          "widget": {
+            "name": "w053",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Quarantined records\n",
+                "Use the filter to pick a table. Each row shows the record, every rule it failed, and the original data.\n"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 4,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "w054",
+            "queries": [
+              {
+                "name": "filter_quarantine_table",
+                "query": {
+                  "datasetName": "quarantine",
+                  "fields": [
+                    {
+                      "name": "Table",
+                      "expression": "`Table`"
+                    },
+                    {
+                      "name": "Table_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-multi-select",
+              "frame": {
+                "showTitle": true,
+                "title": "Table"
+              },
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "Table",
+                    "displayName": "Table",
+                    "queryName": "filter_quarantine_table"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 0,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "w055",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "quarantine",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "name": "Table",
+                      "expression": "`Table`"
+                    },
+                    {
+                      "name": "Record",
+                      "expression": "`Record`"
+                    },
+                    {
+                      "name": "Rules failed",
+                      "expression": "`Rules failed`"
+                    },
+                    {
+                      "name": "Why it failed",
+                      "expression": "`Why it failed`"
+                    },
+                    {
+                      "name": "Source file",
+                      "expression": "`Source file`"
+                    },
+                    {
+                      "name": "Original record",
+                      "expression": "`Original record`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "frame": {
+                "showTitle": true,
+                "title": "Records to investigate"
+              },
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "Table",
+                    "title": "Table",
+                    "displayName": "Table",
+                    "type": "string",
+                    "visible": true,
+                    "order": 0,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "Record",
+                    "title": "Record",
+                    "displayName": "Record",
+                    "type": "string",
+                    "visible": true,
+                    "order": 1,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "Rules failed",
+                    "title": "Rules failed",
+                    "displayName": "Rules failed",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 2,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": {
+                      "type": "number-plain",
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "type": "max",
+                        "places": 0
+                      }
+                    }
+                  },
+                  {
+                    "fieldName": "Why it failed",
+                    "title": "Why it failed",
+                    "displayName": "Why it failed",
+                    "type": "string",
+                    "visible": true,
+                    "order": 3,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "Source file",
+                    "title": "Source file",
+                    "displayName": "Source file",
+                    "type": "string",
+                    "visible": true,
+                    "order": 4,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "Original record",
+                    "title": "Original record",
+                    "displayName": "Original record",
+                    "type": "string",
+                    "visible": true,
+                    "order": 5,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  }
+                ]
+              },
+              "itemsPerPage": 25,
+              "condensed": true,
+              "withRowNumber": false,
+              "allowHTMLByDefault": false,
+              "invisibleColumns": [],
+              "paginationSize": "default"
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 6,
+            "height": 14
+          }
+        }
+      ]
+    }
+  ],
+  "uiSettings": {
+    "theme": {
+      "widgetHeaderAlignment": "ALIGNMENT_UNSPECIFIED"
+    }
+  }
+}

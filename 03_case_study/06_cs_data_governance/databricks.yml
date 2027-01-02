@@ -1,0 +1,49 @@
+# Deploys the pipeline job and both dashboards: databricks bundle deploy
+bundle:
+  name: olist_governance
+
+variables:
+  warehouse_id:
+    description: SQL warehouse that runs everything
+    lookup:
+      warehouse: Serverless Starter Warehouse
+
+targets:
+  dev:
+    default: true
+
+resources:
+  jobs:
+    olist_pipeline:
+      name: Olist governed pipeline
+      tasks:
+        - task_key: raw
+          notebook_task: {notebook_path: notebooks/01_raw.sql, warehouse_id: "${var.warehouse_id}"}
+        - task_key: profiling
+          depends_on: [{task_key: raw}]
+          notebook_task: {notebook_path: notebooks/02_profiling.sql, warehouse_id: "${var.warehouse_id}"}
+        - task_key: quality_rules
+          depends_on: [{task_key: raw}]
+          notebook_task: {notebook_path: notebooks/03_quality_rules.sql, warehouse_id: "${var.warehouse_id}"}
+        - task_key: quality_checks
+          depends_on: [{task_key: quality_rules}]
+          notebook_task: {notebook_path: notebooks/04_quality_checks.sql, warehouse_id: "${var.warehouse_id}"}
+        - task_key: model
+          depends_on: [{task_key: quality_checks}]
+          notebook_task: {notebook_path: notebooks/05_model.sql, warehouse_id: "${var.warehouse_id}"}
+        - task_key: semantic_layer
+          depends_on: [{task_key: model}]
+          notebook_task: {notebook_path: notebooks/06_semantic_layer.sql, warehouse_id: "${var.warehouse_id}"}
+        - task_key: final_checks
+          depends_on: [{task_key: semantic_layer}]
+          notebook_task: {notebook_path: notebooks/07_final_checks.sql, warehouse_id: "${var.warehouse_id}"}
+
+  dashboards:
+    operations:
+      display_name: Olist operations
+      file_path: dashboards/olist_operations.lvdash.json
+      warehouse_id: ${var.warehouse_id}
+    data_quality:
+      display_name: Olist data quality
+      file_path: dashboards/olist_data_quality.lvdash.json
+      warehouse_id: ${var.warehouse_id}

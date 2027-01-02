@@ -1,0 +1,2565 @@
+{
+  "datasets": [
+    {
+      "name": "orders",
+      "displayName": "Orders",
+      "queryLines": [
+        "SELECT * FROM workspace.olist_mart.orders_report\n"
+      ]
+    },
+    {
+      "name": "top_states",
+      "displayName": "Top 10 states",
+      "queryLines": [
+        "SELECT * FROM workspace.olist_mart.orders_report\n",
+        "WHERE `Customer state` IN (SELECT `Customer state` FROM workspace.olist_mart.orders_report GROUP BY 1 ORDER BY count(*) DESC LIMIT 10)\n"
+      ]
+    },
+    {
+      "name": "top_cities",
+      "displayName": "Top 10 cities",
+      "queryLines": [
+        "SELECT *, concat(`Customer city`, ', ', `Customer state`) AS `City` FROM workspace.olist_mart.orders_report\n",
+        "WHERE concat(`Customer city`, ', ', `Customer state`) IN (\n",
+        "  SELECT concat(`Customer city`, ', ', `Customer state`) FROM workspace.olist_mart.orders_report GROUP BY 1 ORDER BY sum(`Sales`) DESC LIMIT 10)\n"
+      ]
+    },
+    {
+      "name": "top_categories",
+      "displayName": "Top 10 categories",
+      "queryLines": [
+        "SELECT * FROM workspace.olist_mart.order_items_report\n",
+        "WHERE `Product category` IN (SELECT `Product category` FROM workspace.olist_mart.order_items_report GROUP BY 1 ORDER BY sum(`Sales`) DESC LIMIT 10)\n"
+      ]
+    },
+    {
+      "name": "top_sellers",
+      "displayName": "Top 10 sellers",
+      "queryLines": [
+        "SELECT * FROM workspace.olist_mart.order_items_report\n",
+        "WHERE `Seller` IN (SELECT `Seller` FROM workspace.olist_mart.order_items_report GROUP BY 1 ORDER BY sum(`Sales`) DESC LIMIT 10)\n"
+      ]
+    },
+    {
+      "name": "late_categories",
+      "displayName": "Categories with the most late orders",
+      "queryLines": [
+        "SELECT * FROM (\n",
+        "WITH pairs AS (\n",
+        "  SELECT DISTINCT `Order ID`, `Product category` FROM workspace.olist_mart.order_items_report\n",
+        "), joined AS (\n",
+        "  SELECT p.`Product category`, o.* FROM pairs p JOIN workspace.olist_mart.orders_report o ON p.`Order ID` = o.`Order ID`\n",
+        "), worst_late AS (\n",
+        "  SELECT `Product category` FROM joined GROUP BY 1 HAVING count(`Late`) >= 100 ORDER BY avg(`Late`) DESC LIMIT 10\n",
+        "), worst_review AS (\n",
+        "  SELECT `Product category` FROM joined GROUP BY 1 HAVING count(`Review score`) >= 100 ORDER BY avg(`Review score`) LIMIT 10\n",
+        ")\n",
+        "SELECT *, `Product category` IN (SELECT * FROM worst_late) AS `Most late`,\n",
+        "  `Product category` IN (SELECT * FROM worst_review) AS `Lowest reviewed`\n",
+        "FROM joined\n",
+        ") WHERE `Most late`\n"
+      ]
+    },
+    {
+      "name": "low_categories",
+      "displayName": "Categories with the lowest reviews",
+      "queryLines": [
+        "SELECT * FROM (\n",
+        "WITH pairs AS (\n",
+        "  SELECT DISTINCT `Order ID`, `Product category` FROM workspace.olist_mart.order_items_report\n",
+        "), joined AS (\n",
+        "  SELECT p.`Product category`, o.* FROM pairs p JOIN workspace.olist_mart.orders_report o ON p.`Order ID` = o.`Order ID`\n",
+        "), worst_late AS (\n",
+        "  SELECT `Product category` FROM joined GROUP BY 1 HAVING count(`Late`) >= 100 ORDER BY avg(`Late`) DESC LIMIT 10\n",
+        "), worst_review AS (\n",
+        "  SELECT `Product category` FROM joined GROUP BY 1 HAVING count(`Review score`) >= 100 ORDER BY avg(`Review score`) LIMIT 10\n",
+        ")\n",
+        "SELECT *, `Product category` IN (SELECT * FROM worst_late) AS `Most late`,\n",
+        "  `Product category` IN (SELECT * FROM worst_review) AS `Lowest reviewed`\n",
+        "FROM joined\n",
+        ") WHERE `Lowest reviewed`\n"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "overview",
+      "displayName": "Overview",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layout": [
+        {
+          "widget": {
+            "name": "w001",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Olist operations\n",
+                "Sales, customers, delivery and reviews for January 2017 to August 2018. Only records that passed the quality checks are included.\n"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "w002",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "value",
+                      "expression": "SUM(`Sales`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "showTitle": true,
+                "title": "Sales"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "value",
+                  "displayName": "Sales",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "BRL",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 1,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "w003",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "value",
+                      "expression": "COUNT(DISTINCT `Sale order ID`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "showTitle": true,
+                "title": "Orders"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "value",
+                  "displayName": "Orders",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 1,
+            "y": 2,
+            "width": 1,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "w004",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "value",
+                      "expression": "AVG(`Sales`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "showTitle": true,
+                "title": "Average order"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "value",
+                  "displayName": "Average order",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "BRL",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 2,
+            "width": 1,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "w005",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "value",
+                      "expression": "COUNT(DISTINCT `Buyer ID`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "showTitle": true,
+                "title": "Customers"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "value",
+                  "displayName": "Customers",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 1,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "w006",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "value",
+                      "expression": "AVG(`Late`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "showTitle": true,
+                "title": "Late deliveries"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "value",
+                  "displayName": "Late deliveries",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 2,
+            "width": 1,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "w007",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "value",
+                      "expression": "AVG(`Review score`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "showTitle": true,
+                "title": "Average review"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "value",
+                  "displayName": "Average review",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 5,
+            "y": 2,
+            "width": 1,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "w008",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Order month",
+                      "expression": "`Order month`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "SUM(`Sales`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "showTitle": true,
+                "title": "Sales by month"
+              },
+              "mark": {
+                "colors": [
+                  "#257de0"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "Order month",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Order month"
+                },
+                "y": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Sales",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "BRL",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 3,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "w009",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Order month",
+                      "expression": "`Order month`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "COUNT(DISTINCT `Sale order ID`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "showTitle": true,
+                "title": "Orders by month"
+              },
+              "mark": {
+                "colors": [
+                  "#257de0"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "Order month",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Order month"
+                },
+                "y": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Orders",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 5,
+            "width": 3,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "w010",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "top_categories",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Product category",
+                      "expression": "`Product category`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "SUM(`Sales`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "showTitle": true,
+                "title": "Top 10 categories by sales"
+              },
+              "mark": {
+                "colors": [
+                  "#257de0"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Sales",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "BRL",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "Product category",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "Product category"
+                },
+                "label": {
+                  "show": true
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 12,
+            "width": 3,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "w011",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Order status",
+                      "expression": "`Order status`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "COUNT(DISTINCT `Order ID`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "showTitle": true,
+                "title": "Orders by status"
+              },
+              "mark": {
+                "colors": [
+                  "#257de0"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Orders",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "Order status",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "Order status"
+                },
+                "label": {
+                  "show": true
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 12,
+            "width": 3,
+            "height": 8
+          }
+        }
+      ]
+    },
+    {
+      "name": "customers",
+      "displayName": "Customers",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layout": [
+        {
+          "widget": {
+            "name": "w012",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "value",
+                      "expression": "COUNT(DISTINCT `Buyer ID`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "showTitle": true,
+                "title": "Customers"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "value",
+                  "displayName": "Customers",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "w013",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "value",
+                      "expression": "COUNT(DISTINCT `Repeat buyer ID`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "showTitle": true,
+                "title": "Customers who bought again"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "value",
+                  "displayName": "Customers who bought again",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 0,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "w014",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "top_states",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Customer state",
+                      "expression": "`Customer state`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "COUNT(DISTINCT `Buyer ID`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "showTitle": true,
+                "title": "Top 10 states by customers"
+              },
+              "mark": {
+                "colors": [
+                  "#257de0"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Customers",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "Customer state",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "Customer state"
+                },
+                "label": {
+                  "show": true
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 3,
+            "width": 3,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "w015",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "top_cities",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "City",
+                      "expression": "`City`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "SUM(`Sales`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "showTitle": true,
+                "title": "Top 10 cities by sales"
+              },
+              "mark": {
+                "colors": [
+                  "#257de0"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Sales",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "BRL",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "City",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "City"
+                },
+                "label": {
+                  "show": true
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 3,
+            "width": 3,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "w016",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Customer type",
+                      "expression": "`Customer type`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "AVG(`Sales`)"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "expression": "`Sales` IS NOT NULL"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "showTitle": true,
+                "title": "Average order by customer type"
+              },
+              "mark": {
+                "colors": [
+                  "#257de0"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Average order",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "BRL",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "Customer type",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "Customer type"
+                },
+                "label": {
+                  "show": true
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 11,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "w017",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Payment type",
+                      "expression": "`Payment type`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "COUNT(DISTINCT `Sale order ID`)"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "expression": "`Payment type` IS NOT NULL"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "showTitle": true,
+                "title": "Orders by main payment type"
+              },
+              "mark": {
+                "colors": [
+                  "#257de0"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Orders",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "Payment type",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "Payment type"
+                },
+                "label": {
+                  "show": true
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 11,
+            "width": 3,
+            "height": 6
+          }
+        }
+      ]
+    },
+    {
+      "name": "products",
+      "displayName": "Products and sellers",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layout": [
+        {
+          "widget": {
+            "name": "w018",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "top_categories",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Product category",
+                      "expression": "`Product category`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "SUM(`Sales`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "showTitle": true,
+                "title": "Top 10 categories by sales"
+              },
+              "mark": {
+                "colors": [
+                  "#257de0"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Sales",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "BRL",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "Product category",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "Product category"
+                },
+                "label": {
+                  "show": true
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 3,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "w019",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "top_categories",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Product category",
+                      "expression": "`Product category`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "COUNT(DISTINCT `Sale order ID`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "showTitle": true,
+                "title": "Orders in the same categories"
+              },
+              "mark": {
+                "colors": [
+                  "#257de0"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Orders",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "Product category",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "Product category"
+                },
+                "label": {
+                  "show": true
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 0,
+            "width": 3,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "w020",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "top_sellers",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Seller",
+                      "expression": "`Seller`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "SUM(`Sales`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "showTitle": true,
+                "title": "Top 10 sellers by sales"
+              },
+              "mark": {
+                "colors": [
+                  "#257de0"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Sales",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "BRL",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "Seller",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "Seller"
+                },
+                "label": {
+                  "show": true
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 8,
+            "width": 3,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "w021",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "top_sellers",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Seller",
+                      "expression": "`Seller`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "COUNT(DISTINCT `Sale order ID`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "showTitle": true,
+                "title": "Orders from the same sellers"
+              },
+              "mark": {
+                "colors": [
+                  "#257de0"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Orders",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "Seller",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "Seller"
+                },
+                "label": {
+                  "show": true
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 8,
+            "width": 3,
+            "height": 8
+          }
+        }
+      ]
+    },
+    {
+      "name": "delivery",
+      "displayName": "Delivery",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layout": [
+        {
+          "widget": {
+            "name": "w022",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "value",
+                      "expression": "AVG(`Late`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "showTitle": true,
+                "title": "Late deliveries"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "value",
+                  "displayName": "Late deliveries",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "w023",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "value",
+                      "expression": "SUM(`Late`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "showTitle": true,
+                "title": "Late orders"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "value",
+                  "displayName": "Late orders",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 0,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "w024",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "value",
+                      "expression": "MEDIAN(`Delivery days`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "showTitle": true,
+                "title": "Typical delivery time (days)"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "value",
+                  "displayName": "Typical delivery time (days)",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 0,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "w025",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Order month",
+                      "expression": "`Order month`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "AVG(`Late`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "frame": {
+                "showTitle": true,
+                "title": "Late deliveries by month"
+              },
+              "mark": {
+                "colors": [
+                  "#f47230"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "Order month",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Order month"
+                },
+                "y": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Late",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 3,
+            "width": 6,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "w026",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "top_states",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Customer state",
+                      "expression": "`Customer state`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "AVG(`Late`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "showTitle": true,
+                "title": "Late rate in the 10 biggest states"
+              },
+              "mark": {
+                "colors": [
+                  "#f47230"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Late",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "Customer state",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "Customer state"
+                },
+                "label": {
+                  "show": true
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 10,
+            "width": 2,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "w027",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "late_categories",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Product category",
+                      "expression": "`Product category`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "AVG(`Late`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "showTitle": true,
+                "title": "Categories with the highest late rate",
+                "showDescription": true,
+                "description": "Categories with 100 or more delivered orders"
+              },
+              "mark": {
+                "colors": [
+                  "#f47230"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Late",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "Product category",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "Product category"
+                },
+                "label": {
+                  "show": true
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 10,
+            "width": 2,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "w028",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Late order cause",
+                      "expression": "`Late order cause`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "SUM(`Late`)"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "expression": "`Late order cause` IS NOT NULL"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "showTitle": true,
+                "title": "Did the seller ship late orders on time?"
+              },
+              "mark": {
+                "colors": [
+                  "#f47230"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Late orders",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "Late order cause",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "Late order cause"
+                },
+                "label": {
+                  "show": true
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 10,
+            "width": 2,
+            "height": 8
+          }
+        }
+      ]
+    },
+    {
+      "name": "reviews",
+      "displayName": "Reviews",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layout": [
+        {
+          "widget": {
+            "name": "w029",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "value",
+                      "expression": "AVG(`Review score`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "showTitle": true,
+                "title": "Average review"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "value",
+                  "displayName": "Average review",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "w030",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "value",
+                      "expression": "AVG(`Low review`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "showTitle": true,
+                "title": "Low reviews (1 or 2 stars)"
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "value",
+                  "displayName": "Low reviews (1 or 2 stars)",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 0,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "w031",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Review score",
+                      "expression": "`Review score`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "COUNT(`Review score`)"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "expression": "`Review score` IS NOT NULL"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "showTitle": true,
+                "title": "Orders by review score"
+              },
+              "mark": {
+                "colors": [
+                  "#257de0"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Orders",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "Review score",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "natural-order"
+                    }
+                  },
+                  "displayName": "Review score"
+                },
+                "label": {
+                  "show": true
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 3,
+            "width": 3,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "w032",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Delivery result",
+                      "expression": "`Delivery result`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "AVG(`Review score`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "showTitle": true,
+                "title": "Average review by delivery result"
+              },
+              "mark": {
+                "colors": [
+                  "#257de0"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Average review",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "Delivery result",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "natural-order"
+                    }
+                  },
+                  "displayName": "Delivery result"
+                },
+                "label": {
+                  "show": true
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 3,
+            "width": 3,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "w033",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "orders",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Order month",
+                      "expression": "`Order month`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "AVG(`Review score`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "frame": {
+                "showTitle": true,
+                "title": "Average review by month"
+              },
+              "mark": {
+                "colors": [
+                  "#257de0"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "Order month",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Order month"
+                },
+                "y": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Average review",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 10,
+            "width": 3,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "w034",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "low_categories",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "Product category",
+                      "expression": "`Product category`"
+                    },
+                    {
+                      "name": "value",
+                      "expression": "AVG(`Low review`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "showTitle": true,
+                "title": "Share of low reviews in the lowest-rated categories",
+                "showDescription": true,
+                "description": "Categories with 100 or more reviews"
+              },
+              "mark": {
+                "colors": [
+                  "#f47230"
+                ]
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Low reviews",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "Product category",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "Product category"
+                },
+                "label": {
+                  "show": true
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 10,
+            "width": 3,
+            "height": 8
+          }
+        }
+      ]
+    },
+    {
+      "name": "filters",
+      "displayName": "Filters",
+      "pageType": "PAGE_TYPE_GLOBAL_FILTERS",
+      "layout": [
+        {
+          "widget": {
+            "name": "w035",
+            "queries": [
+              {
+                "name": "filter_orders_order_date",
+                "query": {
+                  "datasetName": "orders",
+                  "fields": [
+                    {
+                      "name": "Order date",
+                      "expression": "`Order date`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter_top_states_order_date",
+                "query": {
+                  "datasetName": "top_states",
+                  "fields": [
+                    {
+                      "name": "Order date",
+                      "expression": "`Order date`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter_top_cities_order_date",
+                "query": {
+                  "datasetName": "top_cities",
+                  "fields": [
+                    {
+                      "name": "Order date",
+                      "expression": "`Order date`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter_top_categories_order_date",
+                "query": {
+                  "datasetName": "top_categories",
+                  "fields": [
+                    {
+                      "name": "Order date",
+                      "expression": "`Order date`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter_top_sellers_order_date",
+                "query": {
+                  "datasetName": "top_sellers",
+                  "fields": [
+                    {
+                      "name": "Order date",
+                      "expression": "`Order date`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter_late_categories_order_date",
+                "query": {
+                  "datasetName": "late_categories",
+                  "fields": [
+                    {
+                      "name": "Order date",
+                      "expression": "`Order date`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter_low_categories_order_date",
+                "query": {
+                  "datasetName": "low_categories",
+                  "fields": [
+                    {
+                      "name": "Order date",
+                      "expression": "`Order date`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-date-range-picker",
+              "frame": {
+                "showTitle": true,
+                "title": "Order date"
+              },
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "Order date",
+                    "displayName": "Order date",
+                    "queryName": "filter_orders_order_date"
+                  },
+                  {
+                    "fieldName": "Order date",
+                    "displayName": "Order date",
+                    "queryName": "filter_top_states_order_date"
+                  },
+                  {
+                    "fieldName": "Order date",
+                    "displayName": "Order date",
+                    "queryName": "filter_top_cities_order_date"
+                  },
+                  {
+                    "fieldName": "Order date",
+                    "displayName": "Order date",
+                    "queryName": "filter_top_categories_order_date"
+                  },
+                  {
+                    "fieldName": "Order date",
+                    "displayName": "Order date",
+                    "queryName": "filter_top_sellers_order_date"
+                  },
+                  {
+                    "fieldName": "Order date",
+                    "displayName": "Order date",
+                    "queryName": "filter_late_categories_order_date"
+                  },
+                  {
+                    "fieldName": "Order date",
+                    "displayName": "Order date",
+                    "queryName": "filter_low_categories_order_date"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 1,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "w036",
+            "queries": [
+              {
+                "name": "filter_orders_customer_state",
+                "query": {
+                  "datasetName": "orders",
+                  "fields": [
+                    {
+                      "name": "Customer state",
+                      "expression": "`Customer state`"
+                    },
+                    {
+                      "name": "Customer state_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter_top_states_customer_state",
+                "query": {
+                  "datasetName": "top_states",
+                  "fields": [
+                    {
+                      "name": "Customer state",
+                      "expression": "`Customer state`"
+                    },
+                    {
+                      "name": "Customer state_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter_top_cities_customer_state",
+                "query": {
+                  "datasetName": "top_cities",
+                  "fields": [
+                    {
+                      "name": "Customer state",
+                      "expression": "`Customer state`"
+                    },
+                    {
+                      "name": "Customer state_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter_top_categories_customer_state",
+                "query": {
+                  "datasetName": "top_categories",
+                  "fields": [
+                    {
+                      "name": "Customer state",
+                      "expression": "`Customer state`"
+                    },
+                    {
+                      "name": "Customer state_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter_top_sellers_customer_state",
+                "query": {
+                  "datasetName": "top_sellers",
+                  "fields": [
+                    {
+                      "name": "Customer state",
+                      "expression": "`Customer state`"
+                    },
+                    {
+                      "name": "Customer state_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter_late_categories_customer_state",
+                "query": {
+                  "datasetName": "late_categories",
+                  "fields": [
+                    {
+                      "name": "Customer state",
+                      "expression": "`Customer state`"
+                    },
+                    {
+                      "name": "Customer state_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter_low_categories_customer_state",
+                "query": {
+                  "datasetName": "low_categories",
+                  "fields": [
+                    {
+                      "name": "Customer state",
+                      "expression": "`Customer state`"
+                    },
+                    {
+                      "name": "Customer state_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-multi-select",
+              "frame": {
+                "showTitle": true,
+                "title": "Customer state"
+              },
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "Customer state",
+                    "displayName": "Customer state",
+                    "queryName": "filter_orders_customer_state"
+                  },
+                  {
+                    "fieldName": "Customer state",
+                    "displayName": "Customer state",
+                    "queryName": "filter_top_states_customer_state"
+                  },
+                  {
+                    "fieldName": "Customer state",
+                    "displayName": "Customer state",
+                    "queryName": "filter_top_cities_customer_state"
+                  },
+                  {
+                    "fieldName": "Customer state",
+                    "displayName": "Customer state",
+                    "queryName": "filter_top_categories_customer_state"
+                  },
+                  {
+                    "fieldName": "Customer state",
+                    "displayName": "Customer state",
+                    "queryName": "filter_top_sellers_customer_state"
+                  },
+                  {
+                    "fieldName": "Customer state",
+                    "displayName": "Customer state",
+                    "queryName": "filter_late_categories_customer_state"
+                  },
+                  {
+                    "fieldName": "Customer state",
+                    "displayName": "Customer state",
+                    "queryName": "filter_low_categories_customer_state"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 1,
+            "height": 2
+          }
+        }
+      ]
+    }
+  ],
+  "uiSettings": {
+    "theme": {
+      "widgetHeaderAlignment": "ALIGNMENT_UNSPECIFIED"
+    }
+  }
+}
