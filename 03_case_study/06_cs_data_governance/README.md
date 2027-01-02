@@ -12,7 +12,18 @@ This project rebuilds my [Module 4 dashboard](../04_cs02_business_intelligence/)
 | Data quality rules | [docs/data_quality_rules.md](docs/data_quality_rules.md) |
 | Data model | [docs/data_model.md](docs/data_model.md) |
 | Architecture | [docs/architecture.md](docs/architecture.md) |
-| Dashboards | [dashboards](dashboards/) |
+| Dashboard files | [dashboards](dashboards/) |
+| Dashboard pictures | [screenshots](screenshots/) |
+
+## Dashboards
+
+**Data quality:** [Can we trust the data?](screenshots/6_can_we_trust_the_data.png), [Rules](screenshots/7_rules.png), [Quarantined records](screenshots/8_quarantined_records.png)
+
+![Data quality dashboard](screenshots/6_can_we_trust_the_data.png)
+
+**Operations:** [Overview](screenshots/1_overview.png), [Customers](screenshots/2_customers.png), [Products and sellers](screenshots/3_products_and_sellers.png), [Delivery](screenshots/4_delivery.png), [Reviews](screenshots/5_reviews.png)
+
+![Operations dashboard](screenshots/1_overview.png)
 
 ## How it works
 
