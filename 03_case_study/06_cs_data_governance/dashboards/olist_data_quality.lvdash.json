@@ -14,7 +14,7 @@
       "name": "tables",
       "displayName": "Results by table",
       "queryLines": [
-        "SELECT table_name AS `Table`, records AS `Checked`, valid_records AS `Valid`, quarantined_records AS `Quarantined`,\n",
+        "SELECT initcap(left(table_name, 1)) || replace(substring(table_name, 2), '_', ' ') AS `Table`, records AS `Checked`, valid_records AS `Valid`, quarantined_records AS `Quarantined`,\n",
         "  valid_with_warning AS `Valid with a warning`, valid_records / records AS `Pass rate`\n",
         "FROM workspace.olist_processed.dq_table_results ORDER BY quarantined_records DESC\n"
       ]
@@ -23,7 +23,7 @@
       "name": "rules",
       "displayName": "Results by rule",
       "queryLines": [
-        "SELECT rule_id AS `Rule`, concat(rule_id, ' ', table_name, ': ', rule) AS `Rule name`, dimension AS `Dimension`, table_name AS `Table`, field AS `Field`,\n",
+        "SELECT rule_id AS `Rule`, concat(rule_id, ' ', replace(table_name, '_', ' '), ': ', rule) AS `Rule name`, dimension AS `Dimension`, initcap(left(table_name, 1)) || replace(substring(table_name, 2), '_', ' ') AS `Table`, field AS `Field`,\n",
         "  rule AS `Condition`, reason AS `Why it matters`, action AS `Action`, failures AS `Failures`, failure_rate AS `Failure rate`\n",
         "FROM workspace.olist_processed.dq_rule_results ORDER BY failures DESC, rule_id\n"
       ]
@@ -32,7 +32,7 @@
       "name": "blocking",
       "displayName": "Quarantine rules that failed",
       "queryLines": [
-        "SELECT rule_id AS `Rule`, concat(rule_id, ' ', rule) AS `Rule name`, dimension AS `Dimension`, table_name AS `Table`, failures AS `Failures`\n",
+        "SELECT rule_id AS `Rule`, concat(rule_id, ' ', rule) AS `Rule name`, dimension AS `Dimension`, initcap(left(table_name, 1)) || replace(substring(table_name, 2), '_', ' ') AS `Table`, failures AS `Failures`\n",
         "FROM workspace.olist_processed.dq_rule_results WHERE action = 'Quarantine' AND failures > 0\n"
       ]
     },
@@ -40,7 +40,7 @@
       "name": "warning_rules",
       "displayName": "Warnings",
       "queryLines": [
-        "SELECT concat(rule_id, ' ', rule) AS `Rule name`, table_name AS `Table`, failures AS `Failures`\n",
+        "SELECT concat(rule_id, ' ', rule) AS `Rule name`, initcap(left(table_name, 1)) || replace(substring(table_name, 2), '_', ' ') AS `Table`, failures AS `Failures`\n",
         "FROM workspace.olist_processed.dq_rule_results WHERE action = 'Warning' AND failures > 0\n"
       ]
     },
@@ -64,9 +64,9 @@
       "name": "quarantine",
       "displayName": "Quarantined records",
       "queryLines": [
-        "SELECT table_name AS `Table`, record_key AS `Record`, failed_rule_count AS `Rules failed`, why_it_failed AS `Why it failed`,\n",
+        "SELECT initcap(left(table_name, 1)) || replace(substring(table_name, 2), '_', ' ') AS `Table`, record_key AS `Record`, failed_rule_count AS `Rules failed`, why_it_failed AS `Why it failed`,\n",
         "  source_file AS `Source file`, record AS `Original record`\n",
-        "FROM workspace.olist_processed.quarantine ORDER BY failed_rule_count DESC, table_name, record_key\n"
+        "FROM workspace.olist_processed.quarantine ORDER BY failed_rule_count DESC, quarantine.table_name, record_key\n"
       ]
     }
   ],
@@ -137,8 +137,8 @@
           "position": {
             "x": 0,
             "y": 2,
-            "width": 1,
-            "height": 3
+            "width": 2,
+            "height": 2
           }
         },
         {
@@ -183,10 +183,10 @@
             }
           },
           "position": {
-            "x": 1,
+            "x": 2,
             "y": 2,
-            "width": 1,
-            "height": 3
+            "width": 2,
+            "height": 2
           }
         },
         {
@@ -231,10 +231,10 @@
             }
           },
           "position": {
-            "x": 2,
+            "x": 4,
             "y": 2,
-            "width": 1,
-            "height": 3
+            "width": 2,
+            "height": 2
           }
         },
         {
@@ -278,10 +278,10 @@
             }
           },
           "position": {
-            "x": 3,
-            "y": 2,
-            "width": 1,
-            "height": 3
+            "x": 0,
+            "y": 4,
+            "width": 2,
+            "height": 2
           }
         },
         {
@@ -325,10 +325,10 @@
             }
           },
           "position": {
-            "x": 4,
-            "y": 2,
-            "width": 1,
-            "height": 3
+            "x": 2,
+            "y": 4,
+            "width": 2,
+            "height": 2
           }
         },
         {
@@ -373,10 +373,10 @@
             }
           },
           "position": {
-            "x": 5,
-            "y": 2,
-            "width": 1,
-            "height": 3
+            "x": 4,
+            "y": 4,
+            "width": 2,
+            "height": 2
           }
         },
         {
@@ -410,7 +410,7 @@
               }
             ],
             "spec": {
-              "version": 1,
+              "version": 2,
               "widgetType": "table",
               "frame": {
                 "showTitle": true,
@@ -420,24 +420,12 @@
                 "columns": [
                   {
                     "fieldName": "Metric",
-                    "title": "Metric",
-                    "displayName": "Metric",
-                    "type": "string",
-                    "visible": true,
-                    "order": 0,
-                    "displayAs": "string",
-                    "alignContent": "left"
+                    "displayName": "Metric"
                   },
                   {
                     "fieldName": "Before the checks",
-                    "title": "Before the checks",
                     "displayName": "Before the checks",
-                    "type": "float",
-                    "visible": true,
-                    "order": 1,
-                    "displayAs": "number",
-                    "alignContent": "right",
-                    "numberFormat": {
+                    "format": {
                       "type": "number-plain",
                       "abbreviation": "none",
                       "decimalPlaces": {
@@ -448,14 +436,8 @@
                   },
                   {
                     "fieldName": "After the checks",
-                    "title": "After the checks",
                     "displayName": "After the checks",
-                    "type": "float",
-                    "visible": true,
-                    "order": 2,
-                    "displayAs": "number",
-                    "alignContent": "right",
-                    "numberFormat": {
+                    "format": {
                       "type": "number-plain",
                       "abbreviation": "none",
                       "decimalPlaces": {
@@ -466,14 +448,8 @@
                   },
                   {
                     "fieldName": "Change",
-                    "title": "Change",
                     "displayName": "Change",
-                    "type": "float",
-                    "visible": true,
-                    "order": 3,
-                    "displayAs": "number",
-                    "alignContent": "right",
-                    "numberFormat": {
+                    "format": {
                       "type": "number-percent",
                       "decimalPlaces": {
                         "type": "max",
@@ -482,18 +458,12 @@
                     }
                   }
                 ]
-              },
-              "itemsPerPage": 25,
-              "condensed": true,
-              "withRowNumber": false,
-              "allowHTMLByDefault": false,
-              "invisibleColumns": [],
-              "paginationSize": "default"
+              }
             }
           },
           "position": {
             "x": 0,
-            "y": 5,
+            "y": 6,
             "width": 3,
             "height": 6
           }
@@ -566,7 +536,7 @@
           },
           "position": {
             "x": 3,
-            "y": 5,
+            "y": 6,
             "width": 3,
             "height": 6
           }
@@ -610,7 +580,7 @@
               }
             ],
             "spec": {
-              "version": 1,
+              "version": 2,
               "widgetType": "table",
               "frame": {
                 "showTitle": true,
@@ -620,24 +590,12 @@
                 "columns": [
                   {
                     "fieldName": "Table",
-                    "title": "Table",
-                    "displayName": "Table",
-                    "type": "string",
-                    "visible": true,
-                    "order": 0,
-                    "displayAs": "string",
-                    "alignContent": "left"
+                    "displayName": "Table"
                   },
                   {
                     "fieldName": "Checked",
-                    "title": "Checked",
                     "displayName": "Checked",
-                    "type": "integer",
-                    "visible": true,
-                    "order": 1,
-                    "displayAs": "number",
-                    "alignContent": "right",
-                    "numberFormat": {
+                    "format": {
                       "type": "number-plain",
                       "abbreviation": "none",
                       "decimalPlaces": {
@@ -648,14 +606,8 @@
                   },
                   {
                     "fieldName": "Valid",
-                    "title": "Valid",
                     "displayName": "Valid",
-                    "type": "integer",
-                    "visible": true,
-                    "order": 2,
-                    "displayAs": "number",
-                    "alignContent": "right",
-                    "numberFormat": {
+                    "format": {
                       "type": "number-plain",
                       "abbreviation": "none",
                       "decimalPlaces": {
@@ -666,14 +618,8 @@
                   },
                   {
                     "fieldName": "Quarantined",
-                    "title": "Quarantined",
                     "displayName": "Quarantined",
-                    "type": "integer",
-                    "visible": true,
-                    "order": 3,
-                    "displayAs": "number",
-                    "alignContent": "right",
-                    "numberFormat": {
+                    "format": {
                       "type": "number-plain",
                       "abbreviation": "none",
                       "decimalPlaces": {
@@ -684,14 +630,8 @@
                   },
                   {
                     "fieldName": "Valid with a warning",
-                    "title": "Valid with a warning",
                     "displayName": "Valid with a warning",
-                    "type": "integer",
-                    "visible": true,
-                    "order": 4,
-                    "displayAs": "number",
-                    "alignContent": "right",
-                    "numberFormat": {
+                    "format": {
                       "type": "number-plain",
                       "abbreviation": "none",
                       "decimalPlaces": {
@@ -702,14 +642,8 @@
                   },
                   {
                     "fieldName": "Pass rate",
-                    "title": "Pass rate",
                     "displayName": "Pass rate",
-                    "type": "float",
-                    "visible": true,
-                    "order": 5,
-                    "displayAs": "number",
-                    "alignContent": "right",
-                    "numberFormat": {
+                    "format": {
                       "type": "number-percent",
                       "decimalPlaces": {
                         "type": "max",
@@ -718,18 +652,12 @@
                     }
                   }
                 ]
-              },
-              "itemsPerPage": 25,
-              "condensed": true,
-              "withRowNumber": false,
-              "allowHTMLByDefault": false,
-              "invisibleColumns": [],
-              "paginationSize": "default"
+              }
             }
           },
           "position": {
             "x": 0,
-            "y": 11,
+            "y": 12,
             "width": 4,
             "height": 7
           }
@@ -779,7 +707,7 @@
           },
           "position": {
             "x": 4,
-            "y": 11,
+            "y": 12,
             "width": 1,
             "height": 7
           }
@@ -827,7 +755,7 @@
           },
           "position": {
             "x": 5,
-            "y": 11,
+            "y": 12,
             "width": 1,
             "height": 7
           }
@@ -1111,7 +1039,7 @@
               }
             ],
             "spec": {
-              "version": 1,
+              "version": 2,
               "widgetType": "table",
               "frame": {
                 "showTitle": true,
@@ -1121,84 +1049,36 @@
                 "columns": [
                   {
                     "fieldName": "Rule",
-                    "title": "Rule",
-                    "displayName": "Rule",
-                    "type": "string",
-                    "visible": true,
-                    "order": 0,
-                    "displayAs": "string",
-                    "alignContent": "left"
+                    "displayName": "Rule"
                   },
                   {
                     "fieldName": "Dimension",
-                    "title": "Dimension",
-                    "displayName": "Dimension",
-                    "type": "string",
-                    "visible": true,
-                    "order": 1,
-                    "displayAs": "string",
-                    "alignContent": "left"
+                    "displayName": "Dimension"
                   },
                   {
                     "fieldName": "Table",
-                    "title": "Table",
-                    "displayName": "Table",
-                    "type": "string",
-                    "visible": true,
-                    "order": 2,
-                    "displayAs": "string",
-                    "alignContent": "left"
+                    "displayName": "Table"
                   },
                   {
                     "fieldName": "Field",
-                    "title": "Field",
-                    "displayName": "Field",
-                    "type": "string",
-                    "visible": true,
-                    "order": 3,
-                    "displayAs": "string",
-                    "alignContent": "left"
+                    "displayName": "Field"
                   },
                   {
                     "fieldName": "Condition",
-                    "title": "Condition",
-                    "displayName": "Condition",
-                    "type": "string",
-                    "visible": true,
-                    "order": 4,
-                    "displayAs": "string",
-                    "alignContent": "left"
+                    "displayName": "Condition"
                   },
                   {
                     "fieldName": "Why it matters",
-                    "title": "Why it matters",
-                    "displayName": "Why it matters",
-                    "type": "string",
-                    "visible": true,
-                    "order": 5,
-                    "displayAs": "string",
-                    "alignContent": "left"
+                    "displayName": "Why it matters"
                   },
                   {
                     "fieldName": "Action",
-                    "title": "Action",
-                    "displayName": "Action",
-                    "type": "string",
-                    "visible": true,
-                    "order": 6,
-                    "displayAs": "string",
-                    "alignContent": "left"
+                    "displayName": "Action"
                   },
                   {
                     "fieldName": "Failures",
-                    "title": "Failures",
                     "displayName": "Failures",
-                    "type": "integer",
-                    "visible": true,
-                    "order": 7,
-                    "displayAs": "number",
-                    "alignContent": "right",
-                    "numberFormat": {
+                    "format": {
                       "type": "number-plain",
                       "abbreviation": "none",
                       "decimalPlaces": {
@@ -1209,14 +1089,8 @@
                   },
                   {
                     "fieldName": "Failure rate",
-                    "title": "Failure rate",
                     "displayName": "Failure rate",
-                    "type": "float",
-                    "visible": true,
-                    "order": 8,
-                    "displayAs": "number",
-                    "alignContent": "right",
-                    "numberFormat": {
+                    "format": {
                       "type": "number-percent",
                       "decimalPlaces": {
                         "type": "max",
@@ -1225,13 +1099,7 @@
                     }
                   }
                 ]
-              },
-              "itemsPerPage": 25,
-              "condensed": true,
-              "withRowNumber": false,
-              "allowHTMLByDefault": false,
-              "invisibleColumns": [],
-              "paginationSize": "default"
+              }
             }
           },
           "position": {
@@ -1351,7 +1219,7 @@
               }
             ],
             "spec": {
-              "version": 1,
+              "version": 2,
               "widgetType": "table",
               "frame": {
                 "showTitle": true,
@@ -1361,34 +1229,16 @@
                 "columns": [
                   {
                     "fieldName": "Table",
-                    "title": "Table",
-                    "displayName": "Table",
-                    "type": "string",
-                    "visible": true,
-                    "order": 0,
-                    "displayAs": "string",
-                    "alignContent": "left"
+                    "displayName": "Table"
                   },
                   {
                     "fieldName": "Record",
-                    "title": "Record",
-                    "displayName": "Record",
-                    "type": "string",
-                    "visible": true,
-                    "order": 1,
-                    "displayAs": "string",
-                    "alignContent": "left"
+                    "displayName": "Record"
                   },
                   {
                     "fieldName": "Rules failed",
-                    "title": "Rules failed",
                     "displayName": "Rules failed",
-                    "type": "integer",
-                    "visible": true,
-                    "order": 2,
-                    "displayAs": "number",
-                    "alignContent": "right",
-                    "numberFormat": {
+                    "format": {
                       "type": "number-plain",
                       "abbreviation": "none",
                       "decimalPlaces": {
@@ -1399,42 +1249,18 @@
                   },
                   {
                     "fieldName": "Why it failed",
-                    "title": "Why it failed",
-                    "displayName": "Why it failed",
-                    "type": "string",
-                    "visible": true,
-                    "order": 3,
-                    "displayAs": "string",
-                    "alignContent": "left"
+                    "displayName": "Why it failed"
                   },
                   {
                     "fieldName": "Source file",
-                    "title": "Source file",
-                    "displayName": "Source file",
-                    "type": "string",
-                    "visible": true,
-                    "order": 4,
-                    "displayAs": "string",
-                    "alignContent": "left"
+                    "displayName": "Source file"
                   },
                   {
                     "fieldName": "Original record",
-                    "title": "Original record",
-                    "displayName": "Original record",
-                    "type": "string",
-                    "visible": true,
-                    "order": 5,
-                    "displayAs": "string",
-                    "alignContent": "left"
+                    "displayName": "Original record"
                   }
                 ]
-              },
-              "itemsPerPage": 25,
-              "condensed": true,
-              "withRowNumber": false,
-              "allowHTMLByDefault": false,
-              "invisibleColumns": [],
-              "paginationSize": "default"
+              }
             }
           },
           "position": {

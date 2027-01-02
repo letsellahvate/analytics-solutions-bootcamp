@@ -76,18 +76,10 @@ def months(dataset, title, value, label, style=WHOLE, kind="bar", colour=BLUE, n
 
 def table(dataset, title, columns, note=None):
     """columns: list of (field, type, format or None)"""
-    encoded = []
-    for order, (field, kind, style) in enumerate(columns):
-        column = {"fieldName": field, "title": field, "displayName": field, "type": kind, "visible": True,
-                  "order": order, "displayAs": "number" if kind != "string" else "string",
-                  "alignContent": "right" if kind != "string" else "left"}
-        if style:
-            column["numberFormat"] = style
-        encoded.append(column)
+    encoded = [{"fieldName": field, "displayName": field, **({"format": style} if style else {})}
+               for field, _, style in columns]
     return {"queries": query(dataset, [(field, f"`{field}`") for field, _, _ in columns], raw=True), "spec": {
-        "version": 1, "widgetType": "table", "frame": frame(title, note), "encodings": {"columns": encoded},
-        "itemsPerPage": 25, "condensed": True, "withRowNumber": False, "allowHTMLByDefault": False,
-        "invisibleColumns": [], "paginationSize": "default"}}
+        "version": 2, "widgetType": "table", "frame": frame(title, note), "encodings": {"columns": encoded}}}
 
 
 def filter_box(title, field, datasets, kind="filter-multi-select"):
@@ -161,16 +153,16 @@ operations = [
     page("overview", "Overview", [
         place(text("# Olist operations", "Sales, customers, delivery and reviews for January 2017 to August 2018. "
                    "Only records that passed the quality checks are included."), 0, 0, 6, 2),
-        place(counter("orders", "Sales", "SUM(`Sales`)", MONEY), 0, 2, 1, 3),
-        place(counter("orders", "Orders", "COUNT(DISTINCT `Sale order ID`)"), 1, 2, 1, 3),
-        place(counter("orders", "Average order", "AVG(`Sales`)", MONEY), 2, 2, 1, 3),
-        place(counter("orders", "Customers", "COUNT(DISTINCT `Buyer ID`)"), 3, 2, 1, 3),
-        place(counter("orders", "Late deliveries", "AVG(`Late`)", PERCENT), 4, 2, 1, 3),
-        place(counter("orders", "Average review", "AVG(`Review score`)", DECIMAL), 5, 2, 1, 3),
-        place(months("orders", "Sales by month", "SUM(`Sales`)", "Sales", MONEY), 0, 5, 3, 7),
-        place(months("orders", "Orders by month", "COUNT(DISTINCT `Sale order ID`)", "Orders"), 3, 5, 3, 7),
-        place(bars("top_categories", "Top 10 categories by sales", "Product category", "SUM(`Sales`)", "Sales", MONEY), 0, 12, 3, 8),
-        place(bars("orders", "Orders by status", "Order status", "COUNT(DISTINCT `Order ID`)", "Orders"), 3, 12, 3, 8),
+        place(counter("orders", "Sales", "SUM(`Sales`)", MONEY), 0, 2, 2, 2),
+        place(counter("orders", "Orders", "COUNT(DISTINCT `Sale order ID`)"), 2, 2, 2, 2),
+        place(counter("orders", "Average order", "AVG(`Sales`)", MONEY), 4, 2, 2, 2),
+        place(counter("orders", "Customers", "COUNT(DISTINCT `Buyer ID`)"), 0, 4, 2, 2),
+        place(counter("orders", "Late deliveries", "AVG(`Late`)", PERCENT), 2, 4, 2, 2),
+        place(counter("orders", "Average review", "AVG(`Review score`)", DECIMAL), 4, 4, 2, 2),
+        place(months("orders", "Sales by month", "SUM(`Sales`)", "Sales", MONEY), 0, 6, 3, 7),
+        place(months("orders", "Orders by month", "COUNT(DISTINCT `Sale order ID`)", "Orders"), 3, 6, 3, 7),
+        place(bars("top_categories", "Top 10 categories by sales", "Product category", "SUM(`Sales`)", "Sales", MONEY), 0, 13, 3, 8),
+        place(bars("orders", "Orders by status", "Order status", "COUNT(DISTINCT `Order ID`)", "Orders"), 3, 13, 3, 8),
     ]),
     page("customers", "Customers", [
         place(counter("orders", "Customers", "COUNT(DISTINCT `Buyer ID`)"), 0, 0, 3, 3),
@@ -220,18 +212,18 @@ SELECT sum(records) AS records, sum(valid_records) AS valid_records, sum(quarant
   sum(quarantined_records) / sum(records) AS failure_rate
 FROM {DQ}.dq_table_results"""),
     dataset("tables", "Results by table", f"""
-SELECT table_name AS `Table`, records AS `Checked`, valid_records AS `Valid`, quarantined_records AS `Quarantined`,
+SELECT initcap(left(table_name, 1)) || replace(substring(table_name, 2), '_', ' ') AS `Table`, records AS `Checked`, valid_records AS `Valid`, quarantined_records AS `Quarantined`,
   valid_with_warning AS `Valid with a warning`, valid_records / records AS `Pass rate`
 FROM {DQ}.dq_table_results ORDER BY quarantined_records DESC"""),
     dataset("rules", "Results by rule", f"""
-SELECT rule_id AS `Rule`, concat(rule_id, ' ', table_name, ': ', rule) AS `Rule name`, dimension AS `Dimension`, table_name AS `Table`, field AS `Field`,
+SELECT rule_id AS `Rule`, concat(rule_id, ' ', replace(table_name, '_', ' '), ': ', rule) AS `Rule name`, dimension AS `Dimension`, initcap(left(table_name, 1)) || replace(substring(table_name, 2), '_', ' ') AS `Table`, field AS `Field`,
   rule AS `Condition`, reason AS `Why it matters`, action AS `Action`, failures AS `Failures`, failure_rate AS `Failure rate`
 FROM {DQ}.dq_rule_results ORDER BY failures DESC, rule_id"""),
     dataset("blocking", "Quarantine rules that failed", f"""
-SELECT rule_id AS `Rule`, concat(rule_id, ' ', rule) AS `Rule name`, dimension AS `Dimension`, table_name AS `Table`, failures AS `Failures`
+SELECT rule_id AS `Rule`, concat(rule_id, ' ', rule) AS `Rule name`, dimension AS `Dimension`, initcap(left(table_name, 1)) || replace(substring(table_name, 2), '_', ' ') AS `Table`, failures AS `Failures`
 FROM {DQ}.dq_rule_results WHERE action = 'Quarantine' AND failures > 0"""),
     dataset("warning_rules", "Warnings", f"""
-SELECT concat(rule_id, ' ', rule) AS `Rule name`, table_name AS `Table`, failures AS `Failures`
+SELECT concat(rule_id, ' ', rule) AS `Rule name`, initcap(left(table_name, 1)) || replace(substring(table_name, 2), '_', ' ') AS `Table`, failures AS `Failures`
 FROM {DQ}.dq_rule_results WHERE action = 'Warning' AND failures > 0"""),
     dataset("impact", "Effect on the dashboard", f"""
 SELECT metric AS `Metric`, before_checks AS `Before the checks`, after_checks AS `After the checks`,
@@ -240,29 +232,29 @@ FROM {DQ}.dq_impact ORDER BY position"""),
     dataset("pipeline", "Pipeline checks", f"""
 SELECT count(*) AS checks, count_if(problems = 0) AS passed, count_if(problems > 0) AS failed FROM {DQ}.pipeline_checks"""),
     dataset("quarantine", "Quarantined records", f"""
-SELECT table_name AS `Table`, record_key AS `Record`, failed_rule_count AS `Rules failed`, why_it_failed AS `Why it failed`,
+SELECT initcap(left(table_name, 1)) || replace(substring(table_name, 2), '_', ' ') AS `Table`, record_key AS `Record`, failed_rule_count AS `Rules failed`, why_it_failed AS `Why it failed`,
   source_file AS `Source file`, record AS `Original record`
-FROM {DQ}.quarantine ORDER BY failed_rule_count DESC, table_name, record_key"""),
+FROM {DQ}.quarantine ORDER BY failed_rule_count DESC, quarantine.table_name, record_key"""),
 ]
 quality = [
     page("trust", "Can we trust the data?", [
         place(text("# Can we trust the data?", "**Yes, for the operational dashboard.** Almost all records pass, and the ones that fail are kept out of it. "
                    "Removing them changes sales by less than 1%. Reviews need the most attention."), 0, 0, 6, 2),
-        place(counter("totals", "Records checked", "SUM(`records`)"), 0, 2, 1, 3),
-        place(counter("totals", "Valid", "SUM(`valid_records`)"), 1, 2, 1, 3),
-        place(counter("totals", "Quarantined", "SUM(`quarantined_records`)"), 2, 2, 1, 3),
-        place(counter("totals", "Pass rate", "MAX(`pass_rate`)", PERCENT), 3, 2, 1, 3),
-        place(counter("totals", "Failure rate", "MAX(`failure_rate`)", PERCENT), 4, 2, 1, 3),
-        place(counter("totals", "Valid with a warning", "SUM(`warnings`)"), 5, 2, 1, 3),
+        place(counter("totals", "Records checked", "SUM(`records`)"), 0, 2, 2, 2),
+        place(counter("totals", "Valid", "SUM(`valid_records`)"), 2, 2, 2, 2),
+        place(counter("totals", "Quarantined", "SUM(`quarantined_records`)"), 4, 2, 2, 2),
+        place(counter("totals", "Pass rate", "MAX(`pass_rate`)", PERCENT), 0, 4, 2, 2),
+        place(counter("totals", "Failure rate", "MAX(`failure_rate`)", PERCENT), 2, 4, 2, 2),
+        place(counter("totals", "Valid with a warning", "SUM(`warnings`)"), 4, 4, 2, 2),
         place(table("impact", "Did removing bad records change the dashboard?", [
             ("Metric", "string", None), ("Before the checks", "float", DECIMAL), ("After the checks", "float", DECIMAL),
-            ("Change", "float", PERCENT)]), 0, 5, 3, 6),
-        place(bars("tables", "Quarantined records by table", "Table", "SUM(`Quarantined`)", "Records", WHOLE, ORANGE), 3, 5, 3, 6),
+            ("Change", "float", PERCENT)]), 0, 6, 3, 6),
+        place(bars("tables", "Quarantined records by table", "Table", "SUM(`Quarantined`)", "Records", WHOLE, ORANGE), 3, 6, 3, 6),
         place(table("tables", "Results by table", [
             ("Table", "string", None), ("Checked", "integer", WHOLE), ("Valid", "integer", WHOLE), ("Quarantined", "integer", WHOLE),
-            ("Valid with a warning", "integer", WHOLE), ("Pass rate", "float", PERCENT)]), 0, 11, 4, 7),
-        place(counter("pipeline", "Pipeline checks passed", "SUM(`passed`)", note="Tests that no record was lost or counted twice"), 4, 11, 1, 7),
-        place(counter("pipeline", "Pipeline checks failed", "SUM(`failed`)"), 5, 11, 1, 7),
+            ("Valid with a warning", "integer", WHOLE), ("Pass rate", "float", PERCENT)]), 0, 12, 4, 7),
+        place(counter("pipeline", "Pipeline checks passed", "SUM(`passed`)", note="Tests that no record was lost or counted twice"), 4, 12, 1, 7),
+        place(counter("pipeline", "Pipeline checks failed", "SUM(`failed`)"), 5, 12, 1, 7),
     ]),
     page("rules", "Rules", [
         place(bars("blocking", "Most failed rules (quarantined)", "Rule name", "SUM(`Failures`)", "Failures", WHOLE, ORANGE,
